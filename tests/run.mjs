@@ -54,6 +54,13 @@ test("Scribe turns: low-logprob words become red marks; speaker_0 -> S1", () => 
   assert.equal(r.segments[0].text, "ক খ");
 });
 
+test("Scribe turns without spacing tokens keep a space between words", () => {
+  const r = parseTranscript(JSON.stringify({ turns: [{ start: 0, end: 1, speaker: "S1", text: "ক খ গ",
+    words: [{ text: "ক", type: "word", logprob: -0.1 }, { text: "খ", type: "word", logprob: -2 }, { text: "গ।", type: "word", logprob: -0.1 }] }] }), "x.json");
+  assert.equal(r.segments[0].draft, 'ক <font color="#ff4d4d">খ</font> গ।');
+  assert.equal(r.segments[0].text, "ক খ গ।");
+});
+
 test("SRT with [S2] [overlap] and a leading [অস্পষ্ট] tag", () => {
   const srt = "1\n00:00:01,500 --> 00:00:03,000\n[S2] [overlap] হ্যাঁ\n\n2\n00:01:00,000 --> 00:01:02,250\n[অস্পষ্ট] কথা\n";
   const r = parseTranscript(srt, "a.srt").segments;

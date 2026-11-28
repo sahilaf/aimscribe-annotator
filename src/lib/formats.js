@@ -30,11 +30,14 @@ function normSpeaker(s) {
 /** Scribe turn with per-word logprob -> text with red marks on words Scribe was unsure of. */
 function markFromWords(words) {
   if (!Array.isArray(words) || !words.some((w) => w.logprob != null && w.logprob < LOW_LOGPROB)) return null;
+  // Some Scribe drafts give spaces as "spacing" tokens, others give none: then words need a space between them
+  const sep = words.some((w) => w.type === "spacing") ? "" : " ";
   let out = "";
   for (const w of words) {
     const t = w.text ?? "";
-    if (w.type === "spacing") out += t;
-    else if (w.type === "audio_event") out += /^[[(]/.test(t) ? t : `[${t}]`;
+    if (w.type === "spacing") { out += t; continue; }
+    if (out) out += sep;
+    if (w.type === "audio_event") out += /^[[(]/.test(t) ? t : `[${t}]`;
     else if (w.logprob != null && w.logprob < LOW_LOGPROB) out += `<font color="#ff4d4d">${t}</font>`;
     else out += t;
   }
