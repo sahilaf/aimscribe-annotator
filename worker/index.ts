@@ -3,14 +3,16 @@
 // annotations into the owner's Drive, and the admin dashboard's data and actions.
 //
 // Access rule, checked on every file request: a person reaches a file only if it is assigned to
-// them (to annotate or to review), or they are an admin. Annotators never see another
-// annotator's work on the same file unless they are its reviewer (keeps double annotation blind).
+// them (to annotate or to review, for transcription or for diarization), or they are an admin.
+// Annotators never see another annotator's work on the same file unless they are its reviewer
+// (keeps double annotation blind). The two tasks are separate: each has its own output folder
+// (corrected/, diarization/) and its own assignments.
 import type { Env } from "./env";
 import { GoogleDrive, DriveError, type Drive, type Entry } from "./drive";
 import { FakeDrive } from "./fake-drive";
 import { readSession, makeCookie, clearCookie, verifyGoogleToken, sign, verifySig, type Session } from "./auth";
-import { loadState, updateState, getIndex, invalidateIndex, type State, type Role, type Status, type Indexed } from "./state";
-import { annotatorTag, OUTPUT_DIR, APP_ID } from "../src/lib/project.js";
+import { loadState, updateState, getIndex, invalidateIndex, type State, type Role, type Status, type Indexed, type Assignment } from "./state";
+import { annotatorTag, OUTPUT_DIR, DIAR_DIR, APP_ID, taskOfDir } from "../src/lib/project.js";
 import { docProperties, SCHEMA } from "../src/lib/formats.js";
 import { folderIdFrom } from "../src/lib/util.js";
 
@@ -62,15 +64,26 @@ async function context(req: Request, env: Env, needActive = true): Promise<Ctx> 
   return { s: s!, me, role: isAdmin ? "admin" : u?.role || "annotator", status, isAdmin, state, d, env };
 }
 
+type Task = "transcript" | "diarization";
+
 function access(c: Ctx, key: string) {
-  if (c.isAdmin) return { annotate: true, review: true };
+  if (c.isAdmin) return { annotate: true, review: true, diarize: true, diarReview: true };
   const a = c.state.assignments[key] || [];
-  return { annotate: a.some((x) => x.email === c.me && x.kind === "annotate"), review: a.some((x) => x.email === c.me && x.kind === "review") };
+  const has = (kind: string) => a.some((x) => x.email === c.me && x.kind === kind);
+  return { annotate: has("annotate"), review: has("review"), diarize: has("diarize"), diarReview: has("diar_review") };
 }
 
-const visibleOutputs = (c: Ctx, item: any) => {
-  const a = access(c, item.key);
-  return item.outputs.filter((o: any) => a.review || o.annotator === c.me);
+/** May annotate / may review, for one task. */
+function can(c: Ctx, key: string, task: Task) {
+  const a = access(c, key);
+  return task === "diarization" ? { annotate: a.diarize, review: a.diarReview } : { annotate: a.annotate, review: a.review };
+}
+const anyAccess = (a: ReturnType<typeof access>) => a.annotate || a.review || a.diarize || a.diarReview;
+
+const visibleOutputs = (c: Ctx, item: any, task: Task) => {
+  const a = can(c, item.key, task);
+  const list = (task === "diarization" ? item.diarOutputs : item.outputs) || [];
+  return list.filter((o: any) => a.review || (a.annotate && o.annotator === c.me));
 };
 
 async function body<T>(req: Request, max = 6e6): Promise<T> {
@@ -144,8 +157,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const idx = await getIndex(c.d, c.state.folders);
     const sets = idx.project.sets.map((set: any) => ({
       ...set,
-      items: set.items.filter((it: any) => { const a = access(c, it.key); return a.annotate || a.review; })
-        .map((it: any) => ({ ...it, outputs: visibleOutputs(c, it), access: access(c, it.key) })),
+      items: set.items.filter((it: any) => anyAccess(access(c, it.key)))
+        .map((it: any) => ({ ...it, outputs: visibleOutputs(c, it, "transcript"), diarOutputs: visibleOutputs(c, it, "diarization"), access: access(c, it.key) })),
     })).filter((s: any) => s.items.length);
     return json({ sets, count: sets.reduce((n: number, s: any) => n + s.items.length, 0) });
   }
@@ -170,8 +183,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const c = await context(req, env);
     const idx = await getIndex(c.d, c.state.folders);
     const folder = url.searchParams.get("folder") || "", name = url.searchParams.get("name") || "";
-    const set = await outputSet(c, idx, folder);
-    const { item } = ownTarget(c, idx, set, name);
+    const { set, task } = await outputSet(c, idx, folder);
+    const { item } = ownTarget(c, idx, set, name, task);
     if (!item) fail(403, "forbidden", "Not your file");
     const hit = (await c.d.findByName(name, folder))[0];
     return json(hit ? { id: hit.id, properties: hit.properties || {} } : null);
@@ -182,11 +195,15 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const c = await context(req, env);
     const idx = await getIndex(c.d, c.state.folders);
     const set = idx.sets.get(sm[1]) || fail(404, "not_found", "No such set");
-    if (!set.items.some((it: any) => access(c, it.key).annotate)) fail(403, "forbidden", "No files assigned in this set");
-    if (set.outputFolderIds.length) return json({ id: set.outputFolderIds[0] });
-    const found = (await c.d.findByName(OUTPUT_DIR, set.id)).find((e) => e.mimeType === FOLDER);
-    const id = found?.id || (await c.d.createFolder(OUTPUT_DIR, set.id));
-    set.outputFolderIds.push(id);
+    const b = await body<{ task?: Task }>(req, 1e4).catch(() => ({} as { task?: Task }));
+    const task: Task = b.task === "diarization" ? "diarization" : "transcript";
+    if (!set.items.some((it: any) => can(c, it.key, task).annotate)) fail(403, "forbidden", "No files assigned in this set");
+    const ids: string[] = task === "diarization" ? (set.diarFolderIds ||= []) : set.outputFolderIds;
+    if (ids.length) return json({ id: ids[0] });
+    const dir = task === "diarization" ? DIAR_DIR : OUTPUT_DIR;
+    const found = (await c.d.findByName(dir, set.id)).find((e) => e.mimeType === FOLDER);
+    const id = found?.id || (await c.d.createFolder(dir, set.id));
+    ids.push(id);
     idx.outputFolders.set(id, set);
     return json({ id });
   }
@@ -195,10 +212,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const c = await context(req, env);
     const idx = await getIndex(c.d, c.state.folders);
     const b = await body<{ folderId: string; name: string; content: string; properties: Record<string, string> }>(req);
-    const set = await outputSet(c, idx, b.folderId);
-    const { item } = ownTarget(c, idx, set, b.name);
+    const { set, task } = await outputSet(c, idx, b.folderId);
+    const { item } = ownTarget(c, idx, set, b.name, task);
     if (!item) fail(403, "forbidden", "This file is not assigned to you");
-    const doc = checkDoc(b.content, item);
+    const doc = checkDoc(b.content, item, task);
     if ((doc.annotator?.email || "").toLowerCase() !== c.me) fail(403, "forbidden", "You can only create your own annotation");
     const props = { ...docProperties(doc, b.properties?.saveid || ""), lastby: c.me };
     const saved = await c.d.createJson(b.folderId, b.name, b.content, props);
@@ -215,7 +232,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const b = await body<{ content: string; properties: Record<string, string> }>(req);
     const current = await c.d.meta(fm[1]);
     const owner = (current.properties?.annotator || "").toLowerCase();
-    const doc = checkDoc(b.content, f.item);
+    const doc = checkDoc(b.content, f.item, (f.output?.task || "transcript") as Task);
     if ((doc.annotator?.email || "").toLowerCase() !== owner) fail(403, "forbidden", "An annotation keeps its annotator");
     const props = { ...docProperties(doc, b.properties?.saveid || ""), lastby: c.me };
     const saved = await c.d.updateJson(fm[1], b.content, props);
@@ -276,16 +293,17 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
 
     if (p === "/api/admin/assign" && m === "POST") {
-      const b = await body<{ keys: string[]; email: string; kind: "annotate" | "review"; action: "add" | "remove" }>(req, 2e5);
+      const b = await body<{ keys: string[]; email: string; kind: Assignment["kind"]; action: "add" | "remove" }>(req, 2e5);
       const email = (b.email || "").trim().toLowerCase();
       if (!Array.isArray(b.keys) || !b.keys.length) fail(400, "no_files", "Choose files first");
-      if (b.kind !== "annotate" && b.kind !== "review") fail(400, "bad_kind", "Choose annotate or review");
+      if (!["annotate", "review", "diarize", "diar_review"].includes(b.kind)) fail(400, "bad_kind", "Choose annotate or review");
+      const reviewKind = b.kind === "review" || b.kind === "diar_review";
       await updateState(c.d, env, (st) => {
         if (b.action === "add") {
           if (!email.includes("@")) fail(400, "bad_email", "Choose a person");
-          const u = (st.users[email] ||= { name: email, role: b.kind === "review" ? "reviewer" : "annotator", status: "active", joined: new Date().toISOString() });
+          const u = (st.users[email] ||= { name: email, role: reviewKind ? "reviewer" : "annotator", status: "active", joined: new Date().toISOString() });
           if (u.status === "pending") u.status = "active"; // assigning work approves the person
-          if (b.kind === "review" && u.role === "annotator") u.role = "reviewer";
+          if (reviewKind && u.role === "annotator") u.role = "reviewer";
         }
         for (const k of b.keys) {
           const list = (st.assignments[k] ||= []);
@@ -318,41 +336,48 @@ async function fileAccess(c: Ctx, idx: Indexed, fileId: string) {
     const meta = await c.d.meta(fileId).catch(() => null);
     const set = meta && idx.outputFolders.get(meta.parents?.[0] || meta.parent || "");
     const item = set && meta?.properties?.app === APP_ID ? idx.items.get(`${set.id}/${meta.properties.audio}`) : null;
-    if (item) f = { item, kind: "output", output: { fileId, annotator: (meta!.properties!.annotator || "").toLowerCase() } };
+    if (item) f = { item, kind: "output", output: { fileId, annotator: (meta!.properties!.annotator || "").toLowerCase(), task: meta!.properties!.task === "diarization" ? "diarization" : "transcript" } };
   }
   if (!f) return fail(404, "not_found", "File not found in the project");
-  const a = access(c, f.item.key);
   if (f.kind === "output") {
+    const a = can(c, f.item.key, (f.output.task || "transcript") as Task);
     const own = (f.output.annotator || "").toLowerCase() === c.me;
     if (!(a.review || (own && a.annotate))) fail(403, "forbidden", "This annotation belongs to someone else");
-  } else if (!a.annotate && !a.review) fail(403, "forbidden", "This file is not assigned to you");
+  } else if (!anyAccess(access(c, f.item.key))) fail(403, "forbidden", "This file is not assigned to you");
   return f;
 }
 
-async function outputSet(c: Ctx, idx: Indexed, folderId: string) {
+/** An output folder of the project (corrected/ or diarization/): its set and which task it holds. */
+async function outputSet(c: Ctx, idx: Indexed, folderId: string): Promise<{ set: any; task: Task }> {
+  const taskOf = (set: any): Task => ((set.diarFolderIds || []).includes(folderId) ? "diarization" : "transcript");
   const known = idx.outputFolders.get(folderId);
-  if (known) return known;
+  if (known) return { set: known, task: taskOf(known) };
   const meta = await c.d.meta(folderId).catch(() => null);
-  const set = meta && meta.name === OUTPUT_DIR ? idx.sets.get(meta.parents?.[0] || meta.parent || "") : null;
-  if (!set) fail(403, "forbidden", "Not a corrected/ folder of the project");
+  const task = meta ? (taskOfDir(meta.name) as Task | null) : null;
+  const set = task ? idx.sets.get(meta!.parents?.[0] || meta!.parent || "") : null;
+  if (!set || !task) return fail(403, "forbidden", "Not a corrected/ or diarization/ folder of the project");
+  if (task === "diarization") { set.diarFolderIds ||= []; if (!set.diarFolderIds.includes(folderId)) set.diarFolderIds.push(folderId); }
   idx.outputFolders.set(folderId, set);
-  return set;
+  return { set, task };
 }
 
-/** For "<ID>__<name>.json": the item, if this person may annotate it and the name is theirs. */
-function ownTarget(c: Ctx, idx: Indexed, set: any, name: string) {
+/** For "<ID>__<name>.json": the item, if this person may annotate it in this task and the name is theirs. */
+function ownTarget(c: Ctx, idx: Indexed, set: any, name: string, task: Task) {
   const mm = name.match(/^(.+)__([^/]+)\.json$/);
   const item = mm ? idx.items.get(`${set.id}/${mm[1]}`) : null;
   const tag = annotatorTag(c.me);
   const mine = mm && (mm[2] === tag || mm[2].startsWith(`${tag}-`));
-  return { item: item && mine && access(c, item.key).annotate ? item : null };
+  return { item: item && mine && can(c, item.key, task).annotate ? item : null };
 }
 
-function checkDoc(content: string, item: any) {
+function checkDoc(content: string, item: any, task: Task) {
   let doc: any;
   try { doc = JSON.parse(content); } catch { fail(400, "bad_json", "Annotation is not valid JSON"); }
   if (doc.schema !== SCHEMA) fail(400, "bad_schema", "Not an annotation file");
   if (doc.audio !== item.base) fail(400, "wrong_file", "Annotation does not match this recording");
+  if ((doc.task === "diarization" ? "diarization" : "transcript") !== task) {
+    fail(400, "wrong_task", task === "diarization" ? "Only diarization files go in diarization/" : "Diarization files go in diarization/, not corrected/");
+  }
   return doc;
 }
 
@@ -363,10 +388,12 @@ function remember(idx: Indexed, item: any, saved: Entry, props: Record<string, s
     annotator: props.annotator, annotatorName: props.aname, status: props.status, updated: props.updated,
     checked: +props.checked || 0, total: +props.total || 0, duration: +props.dur || 0, speech: +props.speech || 0,
     spent: +props.spent || 0, reviewer: props.reviewer || "", saveid: props.saveid, lastBy: props.lastby,
+    task: props.task === "diarization" ? "diarization" : "transcript",
   };
-  const i = item.outputs.findIndex((o: any) => o.fileId === saved.id);
-  if (i >= 0) item.outputs[i] = { ...item.outputs[i], ...summary };
-  else item.outputs.push(summary);
+  const list = summary.task === "diarization" ? (item.diarOutputs ||= []) : item.outputs;
+  const i = list.findIndex((o: any) => o.fileId === saved.id);
+  if (i >= 0) list[i] = { ...list[i], ...summary };
+  else list.push(summary);
   idx.files.set(saved.id, { item, kind: "output", output: summary });
 }
 

@@ -5,8 +5,9 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { ApiStore, type Me, type Overview } from "@/lib/api";
 import { DemoStore } from "@/lib/demo.js";
+import { forTask, myTasks } from "@/lib/project.js";
 import { ask } from "./dialogs";
-import type { Item, Project, Root, Store, User } from "@/editor/types";
+import type { Item, Project, Root, Store, Task, User } from "@/editor/types";
 
 declare global {
   interface Window { AIMSCRIBE_CONFIG?: { clientId?: string } }
@@ -23,8 +24,14 @@ interface SessionState {
   me: Me | null;
   user: User | null;
   roots: Root[];
+  /** The file list as the current task sees it (forTask); rawProject has both tasks. */
   project: Project | null;
+  rawProject: Project | null;
   overview: Overview | null;
+  /** Transcription or diarization: which work the file list, the editor and the dashboard show. */
+  task: Task;
+  /** Tasks this person has work in (annotators); both for admins. */
+  tasks: Task[];
   setId: string;
   listing: string | null;
   listError: string | null;
@@ -43,7 +50,10 @@ export const useSession = create<SessionState>(() => ({
   user: null,
   roots: [],
   project: null,
+  rawProject: null,
   overview: null,
+  task: (localStorage.getItem("aimscribe:task") as Task) === "diarization" ? "diarization" : "transcript",
+  tasks: ["transcript"],
   setId: localStorage.getItem("aimscribe:set") || "",
   listing: null,
   listError: null,
@@ -115,7 +125,7 @@ export async function startDemo() {
 
 export function signOut() {
   get().store?.signOut();
-  set({ store: null, user: null, me: null, project: null, overview: null, screen: "signin" });
+  set({ store: null, user: null, me: null, project: null, rawProject: null, overview: null, screen: "signin" });
 }
 
 /** Re-check access (the waiting screen polls this). */
@@ -144,9 +154,12 @@ export async function loadProject(quiet = false) {
   if (!store) return;
   if (!quiet) set({ listing: "Loading your files…", listError: null });
   try {
-    const project = await store.listProject(get().roots, (msg) => { if (!quiet) set({ listing: msg }); });
+    const raw = await store.listProject(get().roots, (msg) => { if (!quiet) set({ listing: msg }); });
+    const tasks = myTasks(raw) as Task[];
+    const task = tasks.includes(get().task) ? get().task : tasks[0] || "transcript";
+    const project = forTask(raw, task, true) as Project;
     const setId = project.sets.some((s) => s.id === get().setId) ? get().setId : project.sets[0]?.id || "";
-    set({ project, setId, listing: null });
+    set({ rawProject: raw, project, tasks: tasks.length ? tasks : ["transcript"], task, setId, listing: null });
   } catch (e) {
     console.error(e);
     set({ listing: null, listError: (e as Error).message });
@@ -159,10 +172,20 @@ export async function loadOverview(fresh = false) {
   try {
     const overview = await api.overview(fresh);
     const setId = overview.project.sets.some((s) => s.id === get().setId) ? get().setId : overview.project.sets[0]?.id || "";
-    set({ overview, project: overview.project, setId, listError: null });
+    set({ overview, rawProject: overview.project, project: forTask(overview.project, get().task) as Project, tasks: ["transcript", "diarization"], setId, listError: null });
   } catch (e) {
     set({ listError: (e as Error).message });
   }
+}
+
+/** Switch between transcription and diarization work. */
+export function setTask(task: Task) {
+  localStorage.setItem("aimscribe:task", task);
+  const { rawProject, screen } = get();
+  const admin = screen === "admin" || get().returnTo === "admin";
+  const project = rawProject ? (forTask(rawProject, task, !admin) as Project) : null;
+  const setId = project?.sets.some((s) => s.id === get().setId) ? get().setId : project?.sets[0]?.id || get().setId;
+  set({ task, project, setId });
 }
 
 export function selectSet(id: string) {

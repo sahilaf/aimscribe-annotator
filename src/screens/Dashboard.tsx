@@ -4,7 +4,9 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Logo, MonoLabel } from "@/components/bits";
 import { useSession, loadOverview } from "@/state/session";
-import { UserMenu } from "./Home";
+import { UserMenu, TaskSwitch } from "./Home";
+import { forTask } from "@/lib/project.js";
+import type { Overview } from "@/lib/api";
 import { computeStats } from "@/admin/stats";
 import { OverviewTab } from "@/admin/OverviewTab";
 import { TasksTab } from "@/admin/TasksTab";
@@ -16,7 +18,9 @@ export type Tab = "overview" | "tasks" | "people" | "settings";
 
 /** The project lead's view: progress, assigning files, people, and the Drive connection. */
 export function Dashboard() {
-  const { overview, me, listError } = useSession();
+  const { overview: rawOverview, me, listError, task } = useSession();
+  // Every tab sees one kind of work at a time: transcription (corrected/) or diarization (diarization/).
+  const overview = useMemo<Overview | null>(() => (rawOverview ? { ...rawOverview, project: forTask(rawOverview.project, task) } : null), [rawOverview, task]);
   const [tab, setTabState] = useState<Tab>(() => (localStorage.getItem("aimscribe:tab") as Tab) || "overview");
   const [busy, setBusy] = useState(false);
   const setTab = (t: Tab) => { setTabState(t); localStorage.setItem("aimscribe:tab", t); };
@@ -67,6 +71,9 @@ export function Dashboard() {
           <div className="mb-6 rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm">
             <span className="font-medium text-destructive">Could not load the project: </span>{listError}
           </div>
+        )}
+        {(tab === "overview" || tab === "tasks") && !driveOff && overview && (
+          <TaskSwitch tasks={["transcript", "diarization"]} className="mb-6" />
         )}
         {tab === "settings" || driveOff ? <SettingsTab /> :
           !overview || !stats ? <DashSkeleton /> :

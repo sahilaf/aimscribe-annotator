@@ -4,12 +4,36 @@
 import { clamp, fmtTime } from "@/lib/util.js";
 import { speakerColor, isDark } from "./colors";
 
-export interface TLSeg { id: string; start: number; end: number; speaker: string; checked: boolean }
+export interface TLSeg { id: string; start: number; end: number; speaker: string; checked: boolean; text?: string }
 export interface TLPeaks { peaks: Float32Array; perSec: number; duration: number }
 
-export interface TLLayout { mini: number; ruler: number; wave: number; lane: number; gap: number; pad: number }
+export interface TLLayout {
+  mini: number; ruler: number; wave: number; lane: number; gap: number; pad: number;
+  /** Diarization: words inside the blocks, a band where two speakers overlap, drag a block to another lane. */
+  diar?: boolean;
+}
 export const LAYOUT_DESKTOP: TLLayout = { mini: 10, ruler: 22, wave: 46, lane: 28, gap: 4, pad: 8 };
 export const LAYOUT_COMPACT: TLLayout = { mini: 8, ruler: 18, wave: 30, lane: 13, gap: 3, pad: 6 };
+export const LAYOUT_DIAR: TLLayout = { mini: 12, ruler: 24, wave: 84, lane: 42, gap: 6, pad: 12, diar: true };
+export const LAYOUT_DIAR_COMPACT: TLLayout = { mini: 8, ruler: 18, wave: 44, lane: 30, gap: 4, pad: 8, diar: true };
+/** Name of the empty last lane a block is dropped on to give it a new speaker. */
+export const NEW_LANE = "+";
+
+/** Time ranges where two or more real speakers talk at once. */
+export function overlapRanges(segs: { start: number; end: number; speaker: string }[], ignore: string[] = []) {
+  const ev: [number, number][] = [];
+  for (const s of segs) if (!ignore.includes(s.speaker) && s.end > s.start) { ev.push([s.start, 1]); ev.push([s.end, -1]); }
+  ev.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const out: { start: number; end: number }[] = [];
+  let n = 0, from = 0;
+  for (const [x, d] of ev) {
+    const before = n;
+    n += d;
+    if (before < 2 && n >= 2) from = x;
+    if (before >= 2 && n < 2 && x - from > 0.05) out.push({ start: from, end: x });
+  }
+  return out;
+}
 
 export function timelineHeight(L: TLLayout, lanes: number) {
   return L.mini + L.ruler + L.wave + L.pad + Math.max(1, lanes) * (L.lane + L.gap) + 4;
@@ -19,6 +43,8 @@ interface Callbacks {
   onTap(t: number, segId: string | null): void;
   onBoundary(id: string, which: "start" | "end", t: number, done: boolean): void;
   onView?(view: { start: number; end: number }): void;
+  /** Diarization: a block was dragged to another lane (index into lanes). */
+  onLane?(id: string, lane: number): void;
 }
 
 export class Timeline {
@@ -37,6 +63,8 @@ export class Timeline {
   private mode: string | null = null;
   private downAt: { x: number; y: number; view: { start: number; end: number } } | null = null;
   private pinch: { d: number; mid: number; view: { start: number; end: number } } | null = null;
+  private grab: { id: string; lane: number; y: number } | null = null; // block under the pointer (diarization)
+  laneTarget: number | null = null;
   private raf = 0;
   private ro: ResizeObserver;
   coarse = matchMedia("(pointer: coarse)").matches;
@@ -175,7 +203,15 @@ export class Timeline {
     }
     this.mode = "tap";
     this.downAt = { ...p, view: { ...this.view } };
+    this.grab = null;
+    if (this.L.diar && this.cb.onLane && p.y >= this.lanesTop) {
+      const lane = this.laneAt(p.y), t = this.T(p.x);
+      const hit = this.segs.find((s) => this.lanes.indexOf(s.speaker) === lane && t >= s.start && t <= s.end);
+      if (hit) this.grab = { id: hit.id, lane, y: p.y };
+    }
   };
+
+  laneAt(y: number) { return clamp(Math.floor((y - this.lanesTop) / (this.L.lane + this.L.gap)), 0, Math.max(0, this.lanes.length - 1)); }
 
   private move = (e: PointerEvent) => {
     if (!this.pointers.has(e.pointerId)) {
@@ -193,7 +229,14 @@ export class Timeline {
     } else if (this.mode === "mini") this.jump(p.x);
     else if ((this.mode === "start" || this.mode === "end") && this.activeId) {
       this.cb.onBoundary(this.activeId, this.mode, clamp(this.T(p.x), 0, this.duration || Infinity), false);
+    } else if (this.mode === "tap" && this.grab && this.downAt && Math.abs(p.y - this.grab.y) > this.L.lane * 0.6 && Math.abs(p.y - this.downAt.y) > Math.abs(p.x - this.downAt.x)) {
+      this.mode = "lane";
+      this.c.style.cursor = "grabbing";
     } else if (this.mode === "tap" && this.downAt && Math.abs(p.x - this.downAt.x) > 6) this.mode = "pan";
+    if (this.mode === "lane") {
+      this.laneTarget = this.laneAt(p.y);
+      this.draw();
+    }
     if (this.mode === "pan" && this.downAt) {
       const dt = ((p.x - this.downAt.x) / this.W) * (this.downAt.view.end - this.downAt.view.start);
       this.setView(this.downAt.view.start - dt, this.downAt.view.end - dt);
@@ -218,6 +261,14 @@ export class Timeline {
     if (this.mode === "pinch") {
       this.mode = this.pointers.size ? "done" : null;
       return;
+    }
+    if (this.mode === "lane") {
+      const target = this.laneTarget, g = this.grab;
+      this.laneTarget = null;
+      this.grab = null;
+      this.c.style.cursor = "default";
+      if (!cancelled && g && target != null && target !== g.lane) this.cb.onLane?.(g.id, target);
+      this.draw();
     }
     if (!cancelled && this.mode === "tap") {
       const t = clamp(this.T(p.x), 0, this.duration || Infinity);
@@ -312,6 +363,35 @@ export class Timeline {
       ctx.fillRect(0, this.laneY(i) + L.lane + L.gap / 2 - 0.5, W, 1);
     }
 
+    // diarization: where two speakers talk at once, a tinted band behind the waveform
+    if (L.diar) {
+      ctx.fillStyle = v("--warning") || "#e0a83a";
+      for (const r of overlapRanges(this.segs, ["পটভূমি", "?"])) {
+        if (r.end < this.view.start || r.start > this.view.end) continue;
+        const x0 = this.X(r.start), x1 = this.X(r.end);
+        ctx.globalAlpha = 0.16;
+        ctx.fillRect(x0, this.waveTop, Math.max(2, x1 - x0), H - this.waveTop);
+        ctx.globalAlpha = 0.9;
+        ctx.fillRect(x0, this.waveTop, Math.max(2, x1 - x0), 3);
+      }
+      ctx.globalAlpha = 1;
+      if (this.laneTarget != null) {
+        ctx.fillStyle = primary;
+        ctx.globalAlpha = 0.1;
+        this.rr(0, this.laneY(this.laneTarget) - 2, W, L.lane + 4, 10);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      const ni = this.lanes.indexOf(NEW_LANE);
+      if (ni >= 0) {
+        ctx.strokeStyle = line;
+        ctx.setLineDash([4, 4]);
+        this.rr(0.5, this.laneY(ni) + 0.5, W - 1, L.lane - 1, 10);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
     // waveform: rounded bars, orange inside the active segment
     const a = this.active;
     const wt = this.waveTop + 2, wb = this.waveTop + L.wave - 2, mid = (wt + wb) / 2, half = (wb - wt) / 2;
@@ -355,6 +435,19 @@ export class Timeline {
       ctx.strokeStyle = isA ? primary : col.stroke;
       this.rr(x0 + 0.5, y + 0.5, w - 1, L.lane - 1, rad);
       ctx.stroke();
+      if (L.diar && s.text && w > 46) { // the words, so the annotator can tell who is talking
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x0 + 10, y, w - 20, L.lane);
+        ctx.clip();
+        ctx.fillStyle = fg;
+        ctx.globalAlpha = 0.78;
+        ctx.font = `${L.lane > 34 ? 12 : 11}px 'Noto Sans Bengali Variable', 'Inter Variable', sans-serif`;
+        ctx.textBaseline = "middle";
+        ctx.fillText(s.text, x0 + 12, y + L.lane / 2 + 1);
+        ctx.restore();
+        ctx.globalAlpha = 1;
+      }
       if (L.lane > 20 && w > 18) { // grips at both ends
         ctx.fillStyle = isA ? primary : card;
         ctx.globalAlpha = isA ? 1 : 0.9;

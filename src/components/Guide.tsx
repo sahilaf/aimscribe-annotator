@@ -3,13 +3,13 @@
 // docs/02 (transcription rules) and docs/09 (what the pre-clean marks mean) in the main repository.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { create } from "zustand";
-import { ArrowLeft, BookOpen, Check, Ear, Headphones, Pill, ShieldCheck, Users, X } from "lucide-react";
+import { ArrowLeft, AudioLines, BookOpen, Check, Ear, Headphones, Move, Pill, ShieldCheck, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { MonoLabel } from "@/components/bits";
 import { cn } from "@/lib/utils";
 
-export const GUIDE_VERSION = "Guide 1.0 · drafts pre-cleaned with rules PC-1.1";
+export const GUIDE_VERSION = "Guide 1.1 · drafts pre-cleaned with rules PC-1.2";
 
 export const useGuide = create<{ open: boolean; section: string | null }>(() => ({ open: false, section: null }));
 export const openGuide = (section: string | null = null) => useGuide.setState({ open: true, section });
@@ -25,6 +25,7 @@ const SECTIONS: [string, string][] = [
   ["numbers", "Numbers and doses"],
   ["speakers", "Speakers and segments"],
   ["tags", "Tags"],
+  ["diarization", "Diarization tasks"],
   ["handin", "Before you hand in"],
   ["privacy", "Privacy"],
 ];
@@ -290,6 +291,28 @@ export function GuidePage() {
                   ))}
                 </div>
                 <p className="mt-4 text-sm text-muted-foreground">Every tag you open must be closed. The checks flag unclosed tags.</p>
+              </Section>
+
+              <Section id="diarization" title="Diarization tasks"
+                lead="A separate kind of work, assigned separately: mark who speaks when. Nothing is typed. Switch to Diarization at the top of your file list to see these files; your work is saved in the set’s diarization/ folder.">
+                <Steps items={[
+                  { icon: <Headphones className="size-4" />, title: "Listen turn by turn", body: <>Press <Kbd>→</Kbd> for the next turn; it plays. The grey words in each block are the machine’s draft, only to help you tell who is talking. They are not checked.</> },
+                  { icon: <Users className="size-4" />, title: "Who is speaking", body: <>Press <Kbd>1</Kbd>…<Kbd>9</Kbd> for S1…S9 (one more than the last makes a new speaker), <Kbd>0</Kbd> for পটভূমি. Or drag the block up or down into another speaker’s lane, or into the dashed lane for a new speaker.</> },
+                  { icon: <Move className="size-4" />, title: "When exactly", body: <>Drag the ends of the block, or press <Kbd>[</Kbd> <Kbd>]</Kbd> to move the start or end to the playhead, <Kbd>,</Kbd> <Kbd>.</Kbd> to nudge the end by 0.1 s (with <Kbd>⇧</Kbd> for the start).</> },
+                  { icon: <AudioLines className="size-4" />, title: "Overlaps", body: <>When two people talk at once, both turns stay, each in its own lane, overlapping in time. The orange band shows the overlap. Do not cut one of them short to avoid it.</> },
+                  { icon: <Check className="size-4" />, title: "Tick and hand in", body: <>Press <Kbd>Enter</Kbd> to tick a turn and go on. When all are ticked and Checks is clear, Mark as done.</> },
+                ]} />
+                <div className="mt-5">
+                  <Rules rows={[
+                    { topic: "One turn", rule: "One person speaking without a pause longer than about 1 s. A new turn at every change of speaker.", why: "The diarization model learns where speakers change; long turns that hide a change teach it the wrong thing." },
+                    { topic: "Boundaries", rule: "From the first sound of speech to the last, about 0.1 s of margin. Breaths and silence are not speech.", why: "Diarization is scored to the tenth of a second." },
+                    { topic: "Same speaker", rule: "A person never overlaps themself. If two blocks of the same speaker overlap, merge them (M) or trim one.", why: "The checks show this as an error." },
+                    { topic: "Short sounds", rule: "Backchannels (হুম, হ্যাঁ, জি) are turns too, even 0.3 s long, and may overlap the other speaker.", why: "They are real speech the system must attribute." },
+                    { topic: "Background", rule: "Other people in the room, a phone call, a TV: speaker পটভূমি. Noise with no voice: delete the block.", why: "Same rule as for transcripts." },
+                    { topic: "Missed speech", rule: "Blocks marked ? are places the machine may have missed speech. Give them a speaker, mark পটভূমি, or delete them if nobody speaks.", why: "No ? may be left when you hand in." },
+                    { topic: "Same person, same ID", rule: "Keep one ID per person for the whole file. If you find two IDs are the same person, use Merge into in the speakers list.", why: "The model is scored on keeping a person’s identity across the file." },
+                  ]} />
+                </div>
               </Section>
 
               <Section id="handin" title="Before you hand in">

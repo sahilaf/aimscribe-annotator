@@ -1,7 +1,7 @@
 // Tests for the pure modules. Run from the repo root:  npm test (in annotator/)
 import assert from "node:assert/strict";
-import { buildProject, annotatorTag, FOLDER, itemStatus } from "../src/lib/project.js";
-import { parseTranscript, newDoc, checkDoc, docToSRT, renderMarked, stripMarks, docProperties, speakerList } from "../src/lib/formats.js";
+import { buildProject, annotatorTag, FOLDER, itemStatus, forTask, myTasks } from "../src/lib/project.js";
+import { parseTranscript, newDoc, checkDoc, docToSRT, docToRTTM, renderMarked, stripMarks, docProperties, speakerList } from "../src/lib/formats.js";
 import { parseWav, wavPeaks, synthWav } from "../src/lib/audio.js";
 
 let n = 0;
@@ -33,6 +33,49 @@ test("folder layout -> sets, sources ranked, private and raw files ignored", () 
   assert.deepEqual(ts.outputFolderIds, ["c"]);
   const flat = p.sets.find((s) => s.name === "work/phone_calls");
   assert.equal(flat.items[0].sources[0].name, "call_1_draft.txt");
+});
+
+test("diarization/ outputs are kept apart from corrected/ and shown per task", () => {
+  const F = (id, name, parent) => ({ id, name, mimeType: FOLDER, parent });
+  const f = (id, name, parent, extra = {}) => ({ id, name, mimeType: "x", parent, ...extra });
+  const p = buildProject([
+    F("ts", "test_set", "r"), F("a", "audio16k", "ts"), F("c", "corrected", "ts"), F("d", "diarization", "ts"),
+    f("1", "G01.wav", "a"),
+    f("2", "G01__rahim.json", "c", { properties: { app: "aimscribe-annotator", audio: "G01", annotator: "rahim@x", status: "done" } }),
+    f("3", "G01__karim.json", "d", { properties: { app: "aimscribe-annotator", audio: "G01", annotator: "karim@x", status: "in_progress", task: "diarization" } }),
+  ], [{ id: "r", name: "work" }]);
+  const set = p.sets[0], it = set.items[0];
+  assert.deepEqual([set.outputFolderIds, set.diarFolderIds], [["c"], ["d"]]);
+  assert.deepEqual([it.outputs.map((o) => o.annotator), it.diarOutputs.map((o) => o.annotator)], [["rahim@x"], ["karim@x"]]);
+  it.access = { annotate: false, review: false, diarize: true, diarReview: false };
+  it.assigned = [{ email: "rahim@x", kind: "annotate" }, { email: "karim@x", kind: "diarize" }];
+  const d = forTask(p, "diarization", true), tr = forTask(p, "transcript", true);
+  assert.equal(d.sets[0].items[0].outputs[0].annotator, "karim@x");
+  assert.deepEqual(d.sets[0].outputFolderIds, ["d"]);
+  assert.deepEqual(d.sets[0].items[0].access, { annotate: true, review: false });
+  assert.deepEqual(d.sets[0].items[0].assigned, [{ email: "karim@x", kind: "annotate" }]);
+  assert.equal(tr.sets.length, 0); // no transcription work for this person
+  assert.deepEqual(myTasks(p), ["diarization"]);
+  assert.equal(itemStatus(d.sets[0].items[0]), "in_progress");
+});
+
+test("diarization doc: hint text without marks, task field, own checks, RTTM", () => {
+  const doc = newDoc({ audio, sourceLabel: "x", user, task: "diarization", segments: [
+    { start: 0, end: 2, speaker: "S1", text: 'আমার <font color="#ff4d4d">জ্বর</font>' },
+    { start: 1.5, end: 3, speaker: "S2", text: "হ্যাঁ" },
+    { start: 2.5, end: 4, speaker: "S2", text: "আর" },
+    { start: 5, end: 6, speaker: "?", text: '<font color="#ff4d4d">[missed speech?]</font>' },
+  ] });
+  assert.equal(doc.task, "diarization");
+  assert.equal(doc.segments[0].text, "আমার জ্বর");
+  assert.equal(doc.segments[3].text, "");
+  const errs = checkDoc(doc).filter((x) => x.level === "error").map((x) => x.i);
+  assert.deepEqual(errs, [2, 3]); // S2 overlaps themself; ? unassigned. S1 and S2 overlapping is fine
+  assert.ok(!checkDoc(doc).some((x) => /Latin|empty|30 s/.test(x.msg)));
+  assert.equal(docProperties(doc, "s").task, "diarization");
+  assert.equal(docProperties(newDoc({ audio, sourceLabel: "x", user, segments: [] }), "s").task, undefined);
+  assert.equal(docToRTTM(doc).split(String.fromCharCode(10))[0], "SPEAKER G01 1 0.000 2.000 <NA> <NA> S1 <NA> <NA>");
+  assert.equal(docToRTTM(doc).trim().split(String.fromCharCode(10)).length, 3); // "?" left out
 });
 
 test("annotator tag", () => {

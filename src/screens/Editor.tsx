@@ -27,7 +27,7 @@ import { useDesktop } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
 
-function download(name: string, text: string, type = "application/json") {
+export function download(name: string, text: string, type = "application/json") {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name;
@@ -36,14 +36,14 @@ function download(name: string, text: string, type = "application/json") {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
-function currentDoc() {
+export function currentDoc() {
   const s = useEditor.getState();
   return { ...s.doc!, segments: s.segs.map(({ id: _id, ...x }) => x) };
 }
 
 const prefOn = (k: string) => (localStorage.getItem("aimscribe:" + k) ?? "1") === "1";
 
-function SaveStatus({ compact = false }: { compact?: boolean }) {
+export function SaveStatus({ compact = false }: { compact?: boolean }) {
   const { saving, rev, savedRev, saveError, lastSaved, outputFileId, outputName } = useEditor();
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 30e3); return () => clearInterval(t); }, []);
@@ -65,7 +65,7 @@ function SaveStatus({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function ChecksButton() {
+export function ChecksButton() {
   const issues = useIssues();
   const errors = issues.filter((x) => x.level === "error").length;
   return (
@@ -76,7 +76,7 @@ function ChecksButton() {
   );
 }
 
-function PrimaryAction({ compact = false }: { compact?: boolean }) {
+export function PrimaryAction({ compact = false }: { compact?: boolean }) {
   const status = useEditor((s) => s.doc?.status);
   const mode = useEditor((s) => s.mode);
   if (mode === "review") {
@@ -183,7 +183,7 @@ function Header({ desktop }: { desktop: boolean }) {
   );
 }
 
-function ReviewBanner() {
+export function ReviewBanner() {
   const doc = useEditor((s) => s.doc);
   const r = doc?.review;
   if (!r || (doc.status !== "returned" && doc.status !== "reviewed")) return null;

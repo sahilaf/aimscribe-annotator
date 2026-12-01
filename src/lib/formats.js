@@ -162,17 +162,20 @@ export function speakerList(segs, extra = {}) {
   return [...seen.filter((s) => !tail.includes(s)), ...tail.filter((s) => seen.includes(s))];
 }
 
-export function newDoc({ audio, sourceLabel, segments, speakers, user, mode = "draft" }) {
+export function newDoc({ audio, sourceLabel, segments, speakers, user, mode = "draft", task = "transcript" }) {
   const now = new Date().toISOString();
+  const diar = task === "diarization";
+  // Diarization keeps the draft words only as a read-only hint of who is talking.
+  const hint = (s) => stripMarks(s.text || "").replace(MISSED, "").replace(/<\/?(ওষুধ|নাম)[^>]*>/g, "").replace(/\s+/g, " ").trim();
   const segs = sortSegments(segments.map((s) => ({
     start: s.start, end: s.end, speaker: s.speaker || "S1",
-    text: mode === "timing" ? "" : s.text || "", overlap: !!s.overlap, checked: false,
+    text: mode === "timing" ? "" : diar ? hint(s) : s.text || "", overlap: !!s.overlap, checked: false,
     draft: mode === "timing" ? "" : s.draft ?? s.text ?? "",
   })));
   const sp = {};
   for (const k of speakerList(segs, speakers)) if (k !== BACKGROUND && k !== UNSURE) sp[k] = { role: speakers?.[k]?.role || "" };
   return {
-    schema: SCHEMA, audio: audio.base, audio_file: audio.name, audio_file_id: audio.fileId,
+    schema: SCHEMA, ...(diar ? { task } : {}), audio: audio.base, audio_file: audio.name, audio_file_id: audio.fileId,
     source: sourceLabel, start_mode: mode,
     annotator: { email: user.email, name: user.name },
     status: "in_progress", review: null, duration: null, speakers: sp, notes: "",
@@ -200,7 +203,14 @@ export function docProperties(doc, saveid) {
     checked: String(doc.segments.filter((s) => s.checked).length), total: String(doc.segments.length),
     dur: String(Math.round(doc.duration || 0)), speech: String(Math.round(speechSeconds(doc.segments))),
     spent: String(Math.round(doc.time_spent_sec || 0)), reviewer: cut(doc.review?.by, 100), saveid,
+    ...(doc.task === "diarization" ? { task: "diarization" } : {}),
   };
+}
+
+/** RTTM, the standard diarization format (pyannote, dscore): one line per segment. Background voices are left out. */
+export function docToRTTM(doc) {
+  return sortSegments([...doc.segments]).filter((s) => s.speaker !== BACKGROUND && s.speaker !== UNSURE && s.end > s.start)
+    .map((s) => `SPEAKER ${doc.audio} 1 ${s.start.toFixed(3)} ${(s.end - s.start).toFixed(3)} <NA> <NA> ${s.speaker} <NA> <NA>`).join("\n") + "\n";
 }
 
 function srtTime(s) {
@@ -248,6 +258,7 @@ const DRUG = /<ওষুধ=([^>]*)>(.*?)<\/ওষুধ>/g;
  * for a mechanical reason. Returns [{i, level: 'error'|'warn', msg}], i = segment index.
  */
 export function checkDoc(doc) {
+  if (doc.task === "diarization") return checkDiar(doc);
   const issues = [];
   const add = (i, level, msg) => issues.push({ i, level, msg });
   const lastEnd = {};
@@ -272,6 +283,27 @@ export function checkDoc(doc) {
     if (/<\/?(ওষুধ|নাম)/.test(bare.replace(/<নাম>.*?<\/নাম>/g, ""))) add(i, "error", "a tag is not closed");
     if (/[A-Za-z]/.test(bare)) add(i, "error", "Latin letters: write English words in Bangla script");
     if (/[0-9০-৯]/.test(bare)) add(i, "error", "digits: write numbers as spoken words");
+    if (!s.checked) add(i, "warn", "not ticked as checked yet");
+  });
+  return issues;
+}
+
+/**
+ * Diarization checks: every stretch of speech has one real speaker, a speaker never overlaps
+ * themself (two people may overlap: that is real overlap), no slivers.
+ */
+export function checkDiar(doc) {
+  const issues = [];
+  const add = (i, level, msg) => issues.push({ i, level, msg });
+  const lastEnd = {};
+  doc.segments.forEach((s, i) => {
+    if (s.start == null || s.end == null || !(s.end > s.start)) add(i, "error", "start must be before end");
+    else {
+      if (s.end - s.start < 0.2) add(i, "warn", "shorter than 0.2 s: extend it or delete it");
+      if (s.speaker !== BACKGROUND && s.start < (lastEnd[s.speaker] ?? -1) - 0.05) add(i, "error", `${s.speaker} overlaps their own segment: merge them or trim one`);
+      lastEnd[s.speaker] = Math.max(lastEnd[s.speaker] ?? 0, s.end);
+    }
+    if (s.speaker === UNSURE) add(i, "error", "choose a speaker, mark it পটভূমি, or delete it if nobody speaks");
     if (!s.checked) add(i, "warn", "not ticked as checked yet");
   });
   return issues;

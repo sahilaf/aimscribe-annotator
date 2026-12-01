@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BookOpen, ChevronDown, ChevronRight, Inbox, LayoutDashboard, LogOut, RefreshCw, RotateCcw, Search, CloudOff, Sun, Moon, Monitor } from "lucide-react";
+import { AudioLines, BookOpen, ChevronDown, ChevronRight, FileText, Inbox, LayoutDashboard, LogOut, RefreshCw, RotateCcw, Search, CloudOff, Sun, Moon, Monitor } from "lucide-react";
 import { openGuide } from "@/components/Guide";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Logo, StatusPad, STATUS_LABEL, Initials, MonoLabel, MetaChip } from "@/components/bits";
-import { useSession, loadProject, selectSet, signOut } from "@/state/session";
+import { useSession, loadProject, selectSet, signOut, setTask } from "@/state/session";
 import { openItem, pendingLocal } from "@/state/editor";
 import { confirm } from "@/state/dialogs";
 import { itemStatus } from "@/lib/project.js";
@@ -18,12 +18,34 @@ import { fmtAgo, fmtHours, fmtMB } from "@/lib/util.js";
 import { resetDemo } from "@/lib/demo.js";
 import { getTheme, setTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import type { DataSet, Item } from "@/editor/types";
+import type { DataSet, Item, Task } from "@/editor/types";
+
+/** Transcription or diarization: two separate kinds of work on the same recordings. */
+export function TaskSwitch({ tasks, className }: { tasks?: Task[]; className?: string }) {
+  const task = useSession((s) => s.task);
+  const mine = useSession((s) => s.tasks);
+  const list = tasks || mine;
+  if (list.length < 2) return null;
+  const meta: Record<Task, [string, typeof FileText]> = { transcript: ["Transcription", FileText], diarization: ["Diarization", AudioLines] };
+  return (
+    <div className={cn("inline-flex rounded-full border bg-card p-1", className)} role="tablist" aria-label="Kind of work">
+      {list.map((t) => {
+        const [label, Icon] = meta[t];
+        return (
+          <button key={t} role="tab" aria-selected={task === t} onClick={() => setTask(t)}
+            className={cn("flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[13px] transition", task === t ? "bg-ink text-ink-foreground" : "text-muted-foreground hover:text-foreground")}>
+            <Icon className="size-3.5" /> {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 type F = "all" | "todo" | "in_progress" | "returned" | "done" | "reviewed" | "mine" | "review";
 
 export function Home() {
-  const { project, setId, listing, listError, store } = useSession();
+  const { project, setId, listing, listError, store, tasks } = useSession();
   const set = project?.sets.find((s) => s.id === setId) || project?.sets[0];
   return (
     <div className="min-h-full">
@@ -50,7 +72,10 @@ export function Home() {
             <Button variant="outline" className="mt-4" onClick={() => loadProject()}><RefreshCw /> Try again</Button>
           </div>
         ) : set ? (
-          <SetView set={set} />
+          <>
+            {tasks.length > 1 && <div className="pt-6"><TaskSwitch /></div>}
+            <SetView set={set} />
+          </>
         ) : project ? (
           <div className="mx-auto mt-20 max-w-md rounded-[28px] border bg-card p-8 text-center shadow-soft">
             <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-secondary"><Inbox className="size-5" /></div>
@@ -110,7 +135,7 @@ export function UserMenu({ onRefresh, extra }: { onRefresh?: () => void; extra?:
 }
 
 function SetView({ set }: { set: DataSet }) {
-  const { project, user, listing, store } = useSession();
+  const { project, user, listing, store, task } = useSession();
   const demo = store?.kind === "demo";
   const [filter, setFilter] = useState<F>("all");
   const [q, setQ] = useState("");
@@ -147,7 +172,7 @@ function SetView({ set }: { set: DataSet }) {
   return (
     <>
       <section className="pt-8 sm:pt-10">
-        <MonoLabel>{demo ? "Dataset" : "My tasks"}</MonoLabel>
+        <MonoLabel>{demo ? "Dataset" : task === "diarization" ? "My diarization tasks" : "My tasks"}</MonoLabel>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-3">
           {project!.sets.length > 1 ? (
             <DropdownMenu>

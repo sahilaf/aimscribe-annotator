@@ -10,6 +10,7 @@ import { api, useSession, selectSet } from "@/state/session";
 import { openItem } from "@/state/editor";
 import { confirm, prompt } from "@/state/dialogs";
 import { fmtTime } from "@/lib/util.js";
+import { TASK_KINDS } from "@/lib/project.js";
 import { cn } from "@/lib/utils";
 import type { Overview } from "@/lib/api";
 import { audioSec, itemState, STATE_LABEL, type ItemState } from "./stats";
@@ -18,6 +19,8 @@ type F = "all" | ItemState | "needs_review";
 
 export function TasksTab({ ov, refresh }: { ov: Overview; refresh: () => void }) {
   const setId = useSession((s) => s.setId);
+  const task = useSession((s) => s.task);
+  const diar = task === "diarization";
   const set = ov.project.sets.find((s) => s.id === setId) || ov.project.sets[0];
   const [filter, setFilter] = useState<F>("all");
   const [q, setQ] = useState("");
@@ -61,9 +64,11 @@ export function TasksTab({ ov, refresh }: { ov: Overview; refresh: () => void })
     }
     setBusy(true);
     try {
-      await api!.assign({ keys: [...sel], email, kind, action });
+      // the state file keeps the kind per task: annotate/review, or diarize/diar_review
+      const [ka, kr] = TASK_KINDS[task] as ["annotate" | "diarize", "review" | "diar_review"];
+      await api!.assign({ keys: [...sel], email, kind: kind === "annotate" ? ka : kr, action });
       toast.success(action === "add" ? `Assigned ${sel.size} file${sel.size > 1 ? "s" : ""} to ${nameOf(email)}` : "Unassigned",
-        action === "add" ? { description: kind === "review" ? "They can now review these files." : "They see them next time they open the app." } : undefined);
+        action === "add" ? { description: (kind === "review" ? "They can now review these files" : "They see them next time they open the app") + (diar ? ", under Diarization." : ".") } : undefined);
       setSel(new Set());
       refresh();
     } catch (e) { toast.error((e as Error).message); }
@@ -82,8 +87,9 @@ export function TasksTab({ ov, refresh }: { ov: Overview; refresh: () => void })
     <div className="grid gap-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <MonoLabel>Assign work</MonoLabel>
-          <h1 className="mt-1 text-[28px] font-semibold tracking-tight">Tasks</h1>
+          <MonoLabel>Assign work · {diar ? "diarization" : "transcription"}</MonoLabel>
+          <h1 className="mt-1 text-[28px] font-semibold tracking-tight">{diar ? "Diarization tasks" : "Tasks"}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{diar ? "Who speaks when. Saved to each set’s diarization/ folder, assigned separately from transcription." : "Transcripts. Saved to each set’s corrected/ folder."}</p>
         </div>
         {ov.project.sets.length > 1 && (
           <Select value={set.id} onValueChange={selectSet}>
@@ -136,7 +142,7 @@ export function TasksTab({ ov, refresh }: { ov: Overview; refresh: () => void })
           </SelectContent>
         </Select>
         <ToggleGroup type="single" spacing={0} value={kind} onValueChange={(v) => v && setKind(v as "annotate" | "review")} variant="outline" className="rounded-full">
-          <ToggleGroupItem value="annotate" className="h-9 px-3 text-[13px] first:rounded-l-full data-[state=on]:bg-ink data-[state=on]:text-ink-foreground">Annotate</ToggleGroupItem>
+          <ToggleGroupItem value="annotate" className="h-9 px-3 text-[13px] first:rounded-l-full data-[state=on]:bg-ink data-[state=on]:text-ink-foreground">{diar ? "Diarize" : "Annotate"}</ToggleGroupItem>
           <ToggleGroupItem value="review" className="h-9 px-3 text-[13px] last:rounded-r-full data-[state=on]:bg-ink data-[state=on]:text-ink-foreground">Review</ToggleGroupItem>
         </ToggleGroup>
         <div className="flex flex-1 justify-end gap-1.5">

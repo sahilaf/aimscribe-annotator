@@ -16,8 +16,12 @@ export interface Review { by: string; name: string; at: string; note: string }
 
 export type Status = "in_progress" | "done" | "returned" | "reviewed";
 
+export type Task = "transcript" | "diarization";
+
 export interface Doc {
   schema: string;
+  /** Absent for transcripts; "diarization" for who-spoke-when files in diarization/. */
+  task?: "diarization";
   audio: string;
   audio_file: string;
   audio_file_id?: string;
@@ -53,6 +57,7 @@ export interface Output {
   reviewer: string;
   saveid: string;
   lastBy?: string;
+  task?: Task;
 }
 
 export interface Source { fileId: string; name: string; label: string; ext: string; rank: number }
@@ -63,15 +68,19 @@ export interface Item {
   setId: string;
   audio: { fileId: string; name: string; size: number; mimeType: string };
   sources: Source[];
+  /** Outputs of the task this view is for (see forTask in lib/project.js). */
   outputs: Output[];
-  /** From the backend: what this person may do with the file. */
-  access?: { annotate: boolean; review: boolean };
+  diarOutputs?: Output[];
+  transcriptOutputs?: Output[];
+  task?: Task;
+  /** From the backend: what this person may do with the file (per task after forTask). */
+  access?: { annotate: boolean; review: boolean; diarize?: boolean; diarReview?: boolean };
   /** Admin overview only: who the file is assigned to. */
   assigned?: { email: string; kind: "annotate" | "review"; at: string; by: string }[];
 }
 
-export interface DataSet { id: string; name: string; outputFolderIds: string[]; items: Item[] }
-export interface Project { sets: DataSet[]; count: number }
+export interface DataSet { id: string; name: string; outputFolderIds: string[]; diarFolderIds?: string[]; task?: Task; items: Item[] }
+export interface Project { sets: DataSet[]; count: number; task?: Task }
 
 export interface Peaks { peaks: Float32Array; perSec: number; duration: number }
 

@@ -115,7 +115,7 @@ export class DemoStore {
     const files = load();
     seedOther(files);
     persist(files);
-    const out = [{ id: "f-out", name: "corrected", mimeType: FOLDER, parent: "f-set" }];
+    const out = [{ id: "f-out", name: "corrected", mimeType: FOLDER, parent: "f-set" }, { id: "f-diar", name: "diarization", mimeType: FOLDER, parent: "f-set" }];
     for (const [id, f] of Object.entries(files)) {
       out.push({ id, name: f.name, mimeType: "application/json", parent: f.folderId, properties: f.properties, modifiedTime: f.modifiedTime });
     }
@@ -149,7 +149,7 @@ export class DemoStore {
   }
 
   async ensureOutputFolder(set) {
-    if (!set.outputFolderIds.length) set.outputFolderIds.push("f-out");
+    if (!set.outputFolderIds.length) set.outputFolderIds.push(set.task === "diarization" ? "f-diar" : "f-out");
     return set.outputFolderIds[0];
   }
 

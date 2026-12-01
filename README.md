@@ -87,6 +87,12 @@ Checked by the Worker on every request, not just hidden in the page:
 | Reviewer | Files assigned to them for review, including every annotation of those files; their edits go into the annotator's file and are marked as theirs |
 | Admin | Everything, plus the dashboard |
 
+Transcription and diarization are separate kinds of work on the same recordings. Each file can be
+assigned for **Annotate / Review** (transcription, saved to `corrected/`) and, independently, for
+**Diarize / Review** (who speaks when, saved to `diarization/`). An annotator with only diarization
+work sees only diarization; someone with both switches between them at the top of the file list.
+The admin dashboard has the same switch on Overview and Tasks.
+
 `PRIVATE_*` files are never listed or served, even to admins. Audio is streamed into the browser's
 memory and never saved on the device; unsaved edits are kept on the device until they reach Drive.
 
@@ -97,7 +103,8 @@ test_set/                     a set folder you add in Settings
   audio16k/G01.wav            audio
   annotation/G01.json|srt     pre-cleaned draft (preclean_drafts.py), used first
   drafts_scribe/G01.json|srt  machine draft
-  corrected/G01__rahim.json   one file per annotator, written by the app
+  corrected/G01__rahim.json   one transcript per annotator, written by the app
+  diarization/G01__karim.json one diarization per annotator, written by the app (separate assignments)
 aimscribe-annotator-state.json   in My Drive: people, roles, assignments, set folders
 ```
 
@@ -114,6 +121,11 @@ the scripts' timed TXT, and plain untimed text. An annotation file:
 }
 ```
 
+A diarization file is the same shape with `"task": "diarization"`: segments are speaker turns
+(start, end, speaker), turns of two different speakers may overlap, and `text` holds the draft words
+only as a hint. **⋯ → Download RTTM** exports it in the standard format; for a whole folder, from the
+main Aimscribe repository: `python scripts/annotation/diar_to_rttm.py <set>/diarization out_rttm/`.
+
 Check a file and collect its drug names, from the main Aimscribe repository:
 
 ```powershell
@@ -127,6 +139,13 @@ segment's properties on the right, speaker-lane timeline at the bottom. On a pho
 left edge, a floating player, and **Edit segment** for a sheet with a zoomed waveform and two
 handles. Tap a segment to hear it; the orange **Check & next** ticks it and plays the next one;
 **Mark as done** sends it for review. Keyboard shortcuts are under **⋯ → Keyboard shortcuts**.
+
+Diarization has its own screen, built around the speaker lanes: a large timeline with one lane per
+person and the draft words inside each turn, an orange band wherever two people talk at once, the
+selected turn's speaker and times below, and the list of turns beside it. Press **1–9** (or drag a
+turn into another lane, or into the dashed lane for a new speaker) to set who is speaking, **0** for
+পটভূমি, **[ ]** to move the start or end to the playhead, **Enter** to tick and go on. Its checks:
+every turn has a speaker, nobody overlaps themself, no slivers under 0.2 s.
 
 ## Run it on your computer
 

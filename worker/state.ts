@@ -9,7 +9,8 @@ import { buildProject, FOLDER, SHORTCUT, SKIP_DIRS, isPrivate, OUTPUT_DIR } from
 export type Role = "annotator" | "reviewer" | "admin";
 export type Status = "pending" | "active" | "blocked";
 export interface User { name: string; picture?: string; role: Role; status: Status; joined: string }
-export interface Assignment { email: string; kind: "annotate" | "review"; at: string; by: string }
+// annotate/review: transcription (corrected/); diarize/diar_review: who-spoke-when (diarization/)
+export interface Assignment { email: string; kind: "annotate" | "review" | "diarize" | "diar_review"; at: string; by: string }
 export interface Root { id: string; name: string; driveId?: string | null }
 export interface State {
   version: 1;
@@ -97,12 +98,12 @@ export async function getIndex(drive: Drive, roots: Root[], fresh = false): Prom
   const idx: Indexed = { project, items: new Map(), files: new Map(), outputFolders: new Map(), sets: new Map(), at: Date.now(), rootsKey };
   for (const set of project.sets) {
     idx.sets.set(set.id, set);
-    for (const f of set.outputFolderIds) idx.outputFolders.set(f, set);
+    for (const f of [...set.outputFolderIds, ...set.diarFolderIds]) idx.outputFolders.set(f, set);
     for (const it of set.items) {
       idx.items.set(it.key, it);
       idx.files.set(it.audio.fileId, { item: it, kind: "audio" });
       for (const s of it.sources) idx.files.set(s.fileId, { item: it, kind: "source" });
-      for (const o of it.outputs) {
+      for (const o of [...it.outputs, ...it.diarOutputs]) {
         o.lastBy = byId.get(o.fileId)?.properties?.lastby || "";
         idx.files.set(o.fileId, { item: it, kind: "output", output: o });
       }

@@ -131,7 +131,7 @@ export class ApiStore implements Store {
   }
   async ensureOutputFolder(set: DataSet) {
     if (set.outputFolderIds.length) return set.outputFolderIds[0];
-    const { id } = await this.send<{ id: string }>(`/api/sets/${set.id}/corrected`, {});
+    const { id } = await this.send<{ id: string }>(`/api/sets/${set.id}/corrected`, { task: set.task || "transcript" });
     set.outputFolderIds.push(id);
     return id;
   }
@@ -146,7 +146,7 @@ export class ApiStore implements Store {
   overview(fresh = false) { return this.get<Overview>(`/api/admin/overview${fresh ? "?fresh=1" : ""}`); }
   folder(change: { add?: string; remove?: string }) { return this.send("/api/admin/folders", change); }
   person(change: { email: string; name?: string; role?: string; status?: string; remove?: boolean }) { return this.send("/api/admin/users", change); }
-  assign(change: { keys: string[]; email: string; kind: "annotate" | "review"; action: "add" | "remove" }) { return this.send("/api/admin/assign", change); }
+  assign(change: { keys: string[]; email: string; kind: "annotate" | "review" | "diarize" | "diar_review"; action: "add" | "remove" }) { return this.send("/api/admin/assign", change); }
 }
 
 export interface Person { email: string; name: string; picture?: string; role: "annotator" | "reviewer" | "admin"; status: "pending" | "active" | "blocked"; joined: string; owner?: boolean }

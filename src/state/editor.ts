@@ -12,12 +12,14 @@ import { prepareAudio } from "@/lib/audio.js";
 import { player } from "@/editor/player";
 import { ask, confirm, prompt } from "./dialogs";
 import { useSession, loadProject, loadOverview } from "./session";
-import type { DataSet, Doc, Item, Peaks, Seg, StartPlan, Status } from "@/editor/types";
+import type { DataSet, Doc, Item, Peaks, Seg, StartPlan, Status, Task } from "@/editor/types";
 
 export type Filter = "all" | "unchecked" | "flagged";
 interface Snap { segs: Seg[]; speakers: Doc["speakers"]; activeId: string | null }
 
 export interface EditorState {
+  /** Transcription (corrected/) or diarization (diarization/): decides the screen, checks and folder. */
+  task: Task;
   item: Item | null;
   set: DataSet | null;
   doc: Doc | null;
@@ -48,7 +50,7 @@ export interface EditorState {
 }
 
 const EMPTY: EditorState = {
-  item: null, set: null, doc: null, audioUrl: "", peaks: null, duration: 0, owner: "", ownerName: "", mode: "own",
+  task: "transcript", item: null, set: null, doc: null, audioUrl: "", peaks: null, duration: 0, owner: "", ownerName: "", mode: "own",
   outputFileId: null, saveid: null, outputName: "", segs: [], activeId: null, filter: "all", rev: 0, savedRev: 0,
   timeDirty: false, saving: false, saveError: null, lastSaved: null, past: [], future: [], loop: false,
   scrollTick: 0, focusTick: 0, panel: null,
@@ -203,10 +205,36 @@ export function addAtPlayhead() {
   commit({ segs: sortSegments([...s.segs, seg]), activeId: seg.id, filter: "all", scrollTick: s.scrollTick + 1, focusTick: s.focusTick + (coarse() ? 0 : 1) });
 }
 
+/** Diarization: join the active turn with the next turn of the same speaker (and anything between is kept). */
+export function mergeNextSame() {
+  const s = S(), a = activeSeg();
+  if (!a) return;
+  const i = s.segs.indexOf(a);
+  const n = s.segs.slice(i + 1).find((x) => x.speaker === a.speaker);
+  if (!n) return toast(`No later turn by ${a.speaker}`);
+  const merged: Seg = { ...a, end: Math.max(a.end, n.end), text: [a.text, n.text].filter(Boolean).join(" "),
+    draft: [a.draft, n.draft].filter(Boolean).join(" "), checked: false };
+  commit({ segs: s.segs.filter((x) => x !== n).map((x) => (x === a ? merged : x)) });
+}
+
+/** Diarization: speaker by number key; one past the last makes a new speaker. */
+export function speakerByNumber(n: number) {
+  const a = activeSeg();
+  if (!a) return;
+  const sp = speakersOf().filter((x) => x !== BACKGROUND && x !== UNSURE);
+  let v = sp[n - 1];
+  if (!v && n === sp.length + 1) {
+    let k = sp.length + 1;
+    while (sp.includes(`S${k}`)) k++;
+    v = `S${k}`;
+  }
+  if (v) setSpeaker(a.id, v);
+}
+
 export async function removeActive() {
   const s = S(), a = activeSeg();
   if (!a) return;
-  if (a.text.trim() && !(await confirm("Delete segment?", `“${a.text.slice(0, 80)}”`, "Delete", "Cancel", true))) return;
+  if (s.task !== "diarization" && a.text.trim() && !(await confirm("Delete segment?", `“${a.text.slice(0, 80)}”`, "Delete", "Cancel", true))) return;
   const i = s.segs.indexOf(a);
   const segs = s.segs.filter((x) => x !== a);
   commit({ segs, activeId: (segs[i] || segs[i - 1])?.id || null });
@@ -304,7 +332,7 @@ export function checkAndNext() {
 
 export async function markDone() {
   const s = S();
-  const errs = checkDoc({ segments: s.segs }).filter((x: { level: string }) => x.level === "error");
+  const errs = checkDoc({ segments: s.segs, task: s.doc?.task }).filter((x: { level: string }) => x.level === "error");
   const unticked = s.segs.filter((x) => !x.checked).length;
   if (errs.length || unticked) {
     const parts = [errs.length ? `${errs.length} problem${errs.length > 1 ? "s" : ""} found by the checks` : "", unticked ? `${unticked} segment${unticked > 1 ? "s" : ""} not ticked` : ""].filter(Boolean);
@@ -352,12 +380,14 @@ export function openItem(item: Item) {
 }
 
 const LOCAL = "aimscribe:local:";
-const localKey = (s: EditorState = S()) => `${LOCAL}${sess().store!.kind}:${sess().user!.email}|${s.owner}|${s.item!.setId}|${s.item!.base}`;
+const localKey = (s: EditorState = S()) =>
+  `${LOCAL}${sess().store!.kind}:${sess().user!.email}|${s.owner}|${s.item!.setId}|${s.item!.base}${s.task === "diarization" ? "|diar" : ""}`;
 
 export async function startEditor(item: Item, plan: StartPlan) {
   const { store, user, project } = sess();
   if (!store || !user || !project) return;
   const set = project.sets.find((s) => s.id === item.setId)!;
+  const task: Task = item.task || set.task || "transcript";
   const loading = (text: string, progress: number | null = null) => useSession.setState({ loading: { text, progress } });
   loading(`Opening ${item.base}`, 0);
   try {
@@ -373,6 +403,7 @@ export async function startEditor(item: Item, plan: StartPlan) {
     if (plan.kind !== "new") {
       doc = JSON.parse(text!);
       if (doc.schema !== SCHEMA) throw new Error("This file was not written by the annotator");
+      if ((doc.task || "transcript") !== task) throw new Error(task === "diarization" ? "This is a transcript, not a diarization file" : "This is a diarization file");
       owner = doc.annotator?.email || plan.output.annotator;
       ownerName = doc.annotator?.name || plan.output.annotatorName;
     } else {
@@ -390,7 +421,7 @@ export async function startEditor(item: Item, plan: StartPlan) {
         }
       }
       doc = newDoc({ audio: { base: item.base, name: item.audio.name, fileId: item.audio.fileId }, sourceLabel: label, segments: segs,
-        speakers, user, mode: plan.blank ? "blank" : plan.timing ? "timing" : "draft" }) as Doc;
+        speakers, user, mode: plan.blank ? "blank" : plan.timing ? "timing" : "draft", task }) as Doc;
     }
     doc.duration = duration;
     const segs: Seg[] = doc.segments.map((x) => {
@@ -404,7 +435,7 @@ export async function startEditor(item: Item, plan: StartPlan) {
     }
     const first = segs.find((x) => !x.checked) || segs[0];
     put({
-      ...EMPTY, item, set, doc, audioUrl: audio.url, peaks: audio.peaks, duration, owner, ownerName,
+      ...EMPTY, task, item, set, doc, audioUrl: audio.url, peaks: audio.peaks, duration, owner, ownerName,
       mode: plan.kind === "review" ? "review" : "own",
       outputFileId: out?.fileId || null, saveid, outputName: out?.name || outputName(item.base, uniqueTag(item)),
       segs, activeId: first?.id || null, scrollTick: 1,
@@ -480,7 +511,7 @@ function saveLocal() {
   const s = S();
   if (!s.doc || s.rev === s.savedRev) return;
   try {
-    localStorage.setItem(localKey(), JSON.stringify({ at: new Date().toISOString(), setId: s.item!.setId, base: s.item!.base, baseSaveid: s.saveid, outputFileId: s.outputFileId, doc: buildDoc() }));
+    localStorage.setItem(localKey(), JSON.stringify({ at: new Date().toISOString(), setId: s.item!.setId, base: s.item!.base, task: s.task, baseSaveid: s.saveid, outputFileId: s.outputFileId, doc: buildDoc() }));
   } catch {
     if (!warnedFull) toast.warning("This device's storage is full", { description: "Changes are safe only once saved to Drive." });
     warnedFull = true;
@@ -604,8 +635,8 @@ export function pendingLocal() {
   if (!store || !user) return [];
   const prefix = `${LOCAL}${store.kind}:${user.email}|`;
   return Object.keys(localStorage).filter((k) => k.startsWith(prefix)).map((k) => {
-    try { return JSON.parse(localStorage.getItem(k)!) as { at: string; setId: string; base: string }; } catch { return null; }
-  }).filter(Boolean) as { at: string; setId: string; base: string }[];
+    try { return JSON.parse(localStorage.getItem(k)!) as { at: string; setId: string; base: string; task?: Task }; } catch { return null; }
+  }).filter((x) => x && (x.task || "transcript") === sess().task) as { at: string; setId: string; base: string; task?: Task }[];
 }
 
 // ---------------------------------------------------------------- page lifecycle

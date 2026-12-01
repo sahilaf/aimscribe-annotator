@@ -30,7 +30,7 @@ export function Waiting() {
           <MonoLabel className="text-[10px]">Signed in as</MonoLabel>
           <p className="mt-0.5 truncate font-mono text-sm">{me?.email}</p>
         </div>
-        <Button className="mt-6 w-full" onClick={() => openGuide()}><BookOpen /> Read the annotation guide while you wait</Button>
+        <Button className="mt-6 w-full" onClick={() => openGuide()}><BookOpen /> Read the guide while you wait</Button>
         <div className="mt-2 flex gap-2">
           <Button variant="outline" className="flex-1" onClick={refreshMe}><RefreshCw /> Check now</Button>
           <Button variant="ghost" onClick={signOut}><LogOut /> Sign out</Button>

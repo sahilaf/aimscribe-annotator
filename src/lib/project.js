@@ -5,13 +5,21 @@
 //   {set}/audio16k/G01.wav             the recording (any audio folder name in AUDIO_DIRS, or the set folder itself)
 //   {set}/annotation/G01.json|srt      pre-cleaned draft (preclean_drafts.py), preferred
 //   {set}/drafts_scribe/G01.json|srt   machine draft
-//   {set}/corrected/G01__rahim.json    one file per annotator, written by this app
+//   {set}/corrected/G01__rahim.json    one transcript per annotator, written by this app
+//   {set}/diarization/G01__rahim.json  one diarization (who spoke when) per annotator, written by this app
 import { naturalCompare } from "./util.js";
 
 export const FOLDER = "application/vnd.google-apps.folder";
 export const SHORTCUT = "application/vnd.google-apps.shortcut";
 export const APP_ID = "aimscribe-annotator";
 export const OUTPUT_DIR = "corrected";
+// Two kinds of work on the same recordings, each with its own output folder and its own assignments.
+export const DIAR_DIR = "diarization";
+export const TASKS = ["transcript", "diarization"];
+export const TASK_DIR = { transcript: OUTPUT_DIR, diarization: DIAR_DIR };
+export const taskOfDir = (name) => (String(name).toLowerCase() === DIAR_DIR ? "diarization" : String(name).toLowerCase() === OUTPUT_DIR ? "transcript" : null);
+// Assignment kinds in the app's state file, by task: [annotate, review]
+export const TASK_KINDS = { transcript: ["annotate", "review"], diarization: ["diarize", "diar_review"] };
 
 export const AUDIO_EXT = new Set(["wav", "mp3", "m4a", "ogg", "opus", "flac", "webm", "aac"]);
 export const TEXT_EXT = new Set(["json", "srt", "vtt", "txt"]);
@@ -73,16 +81,16 @@ export function buildProject(entries, roots) {
   };
   for (const e of entries) {
     if (e.mimeType === FOLDER || isPrivate(e.name) || !isAudio(e)) continue;
-    if (fname(e.parent) === OUTPUT_DIR) continue;
+    if (taskOfDir(fname(e.parent))) continue;
     const sid = setFor(e.parent);
-    if (!sets.has(sid)) sets.set(sid, { id: sid, name: pathOf(sid), outputFolderIds: [], items: new Map() });
+    if (!sets.has(sid)) sets.set(sid, { id: sid, name: pathOf(sid), outputFolderIds: [], diarFolderIds: [], items: new Map() });
     const [base] = splitName(e.name);
     const items = sets.get(sid).items;
     if (items.has(base)) continue; // G01.wav and G01.m4a: keep the first
     items.set(base, {
       key: `${sid}/${base}`, base, setId: sid,
       audio: { fileId: e.id, name: e.name, size: +e.size || 0, mimeType: e.mimeType, modifiedTime: e.modifiedTime },
-      sources: [], outputs: [],
+      sources: [], outputs: [], diarOutputs: [],
     });
   }
 
@@ -95,7 +103,8 @@ export function buildProject(entries, roots) {
   };
   for (const e of entries) {
     if (e.mimeType === FOLDER) {
-      if (e.name.toLowerCase() === OUTPUT_DIR && sets.has(e.parent)) sets.get(e.parent).outputFolderIds.push(e.id);
+      const task = taskOfDir(e.name);
+      if (task && sets.has(e.parent)) sets.get(e.parent)[task === "diarization" ? "diarFolderIds" : "outputFolderIds"].push(e.id);
       continue;
     }
     if (isPrivate(e.name) || isAudio(e)) continue;
@@ -105,14 +114,15 @@ export function buildProject(entries, roots) {
     if (!sid) continue;
     const set = sets.get(sid);
     const props = e.properties || {};
-    const inOutput = fname(e.parent) === OUTPUT_DIR;
+    const outTask = taskOfDir(fname(e.parent));
+    const inOutput = !!outTask;
 
     if (inOutput && ext === "json" && (props.app === APP_ID || base.includes("__"))) {
       const audioBase = props.audio || base.slice(0, base.lastIndexOf("__"));
       const item = set.items.get(audioBase);
       if (!item) continue;
-      item.outputs.push({
-        fileId: e.id, name: e.name, folderId: e.parent,
+      item[outTask === "diarization" ? "diarOutputs" : "outputs"].push({
+        fileId: e.id, name: e.name, folderId: e.parent, task: outTask,
         tag: base.slice(base.lastIndexOf("__") + 2),
         annotator: props.annotator || "", annotatorName: props.aname || base.slice(base.lastIndexOf("__") + 2),
         status: props.status || "in_progress", updated: props.updated || e.modifiedTime,
@@ -139,6 +149,7 @@ export function buildProject(entries, roots) {
     for (const it of items) {
       it.sources.sort((a, b) => a.rank - b.rank || naturalCompare(a.label, b.label));
       it.outputs.sort((a, b) => naturalCompare(a.annotatorName, b.annotatorName));
+      it.diarOutputs.sort((a, b) => naturalCompare(a.annotatorName, b.annotatorName));
     }
     return { ...s, items };
   });
@@ -152,4 +163,40 @@ export function itemStatus(item) {
   let best = "todo";
   for (const o of item.outputs) if (STATUS_ORDER.indexOf(o.status) > STATUS_ORDER.indexOf(best)) best = o.status;
   return best;
+}
+
+/**
+ * The project as one task sees it: each item's `outputs`, `access` and `assigned` become those of
+ * that task, and each set's output folder becomes that task's folder. The file list, the editor and
+ * the dashboard then work the same for transcription and diarization.
+ * `onlyMine`: drop items this person has no work on in that task (annotator view).
+ */
+export function forTask(project, task = "transcript", onlyMine = false) {
+  if (!project) return project;
+  const diar = task === "diarization";
+  const [ka, kr] = TASK_KINDS[task];
+  const sets = project.sets.map((s) => {
+    const items = s.items.map((it) => {
+      const acc = it.access;
+      const access = acc ? { annotate: diar ? !!acc.diarize : !!acc.annotate, review: diar ? !!acc.diarReview : !!acc.review } : undefined;
+      const assigned = it.assigned ? it.assigned.filter((a) => a.kind === ka || a.kind === kr)
+        .map((a) => ({ ...a, kind: a.kind === ka ? "annotate" : "review" })) : undefined;
+      return { ...it, task, outputs: (diar ? it.diarOutputs : it.transcriptOutputs ?? it.outputs) || [],
+        transcriptOutputs: it.transcriptOutputs ?? it.outputs, access, assigned };
+    }).filter((it) => !onlyMine || !it.access || it.access.annotate || it.access.review);
+    return { ...s, task, outputFolderIds: diar ? s.diarFolderIds || [] : s.outputFolderIds, transcriptFolderIds: s.transcriptFolderIds ?? s.outputFolderIds, items };
+  }).filter((s) => !onlyMine || s.items.length);
+  return { ...project, task, sets, count: sets.reduce((n, s) => n + s.items.length, 0) };
+}
+
+/** Which tasks this person has any work in (from the backend's per-item access). */
+export function myTasks(project) {
+  const has = { transcript: false, diarization: false };
+  for (const s of project?.sets || []) for (const it of s.items) {
+    const a = it.access;
+    if (!a) { has.transcript = has.diarization = true; continue; }
+    if (a.annotate || a.review) has.transcript = true;
+    if (a.diarize || a.diarReview) has.diarization = true;
+  }
+  return TASKS.filter((t) => has[t]);
 }

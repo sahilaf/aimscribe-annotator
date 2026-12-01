@@ -16,13 +16,15 @@ interface Issue { i: number; level: "error" | "warn"; msg: string }
 
 export function useIssues() {
   const segs = useEditor((s) => s.segs);
-  return useMemo(() => checkDoc({ segments: segs }) as Issue[], [segs]);
+  const task = useEditor((s) => s.doc?.task);
+  return useMemo(() => checkDoc({ segments: segs, task }) as Issue[], [segs, task]);
 }
 
 export function ChecksDialog() {
   const open = useEditor((s) => s.panel === "checks");
   const segs = useEditor((s) => s.segs);
   const issues = useIssues();
+  const diar = useEditor((s) => s.task === "diarization");
   const errors = issues.filter((x) => x.level === "error");
   const warns = issues.filter((x) => x.level === "warn" && !x.msg.startsWith("not ticked"));
   const unticked = issues.length - errors.length - warns.length;
@@ -40,7 +42,8 @@ export function ChecksDialog() {
   );
   return (
     <Responsive open={open} onOpenChange={(o) => !o && close()} eyebrow="Automatic checks" title={errors.length ? `${errors.length} to fix` : "Looks good"}
-      description="The same rules the import script applies: Bangla script only, numbers as words, every segment with a speaker, nothing over 30 s.">
+      description={diar ? "Every turn has a speaker, nobody overlaps themself, no slivers. Two different speakers may overlap: that is real overlapping speech."
+        : "The same rules the import script applies: Bangla script only, numbers as words, every segment with a speaker, nothing over 30 s."}>
       <div className="grid gap-1">
         {!errors.length && !warns.length && (
           <div className="flex items-center gap-3 rounded-2xl bg-success/10 px-4 py-3 text-sm"><CircleCheck className="size-4 text-success" /> No problems found.</div>

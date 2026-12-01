@@ -10,12 +10,15 @@ import { Waiting } from "@/screens/Waiting";
 import { Home } from "@/screens/Home";
 import { Dashboard } from "@/screens/Dashboard";
 import { Editor } from "@/screens/Editor";
+import { DiarEditor } from "@/screens/DiarEditor";
+import { useEditor } from "@/state/editor";
 import { useSession } from "@/state/session";
 import { useDesktop } from "@/hooks/use-media";
 
 export default function App() {
   const screen = useSession((s) => s.screen);
   const desktop = useDesktop();
+  const diar = useEditor((s) => s.task === "diarization");
   return (
     <TooltipProvider delayDuration={400}>
       {screen === "loading" && <div className="grid min-h-full place-items-center"><Logo className="size-10 animate-pulse" /></div>}
@@ -23,7 +26,7 @@ export default function App() {
       {screen === "waiting" && <Waiting />}
       {screen === "home" && <Home />}
       {screen === "admin" && <Dashboard />}
-      {screen === "editor" && <Editor />}
+      {screen === "editor" && (diar ? <DiarEditor /> : <Editor />)}
       <OpenFileDialog />
       <GuidePage />
       <DialogHost />
