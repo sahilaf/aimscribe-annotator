@@ -129,6 +129,7 @@ export function UserMenu({ onRefresh, extra }: { onRefresh?: () => void; extra?:
         <DropdownMenuSeparator />
         {onRefresh && <DropdownMenuItem onClick={onRefresh}><RefreshCw /> Refresh</DropdownMenuItem>}
         <DropdownMenuItem onClick={signOut}><LogOut /> Sign out</DropdownMenuItem>
+        <p className="px-2 pt-1.5 pb-1 font-mono text-[10px] text-muted-foreground">Version {__BUILD__}</p>
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -30,6 +30,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), csp()],
   resolve: { alias: { "@": path.resolve(__dirname, "./src") } },
   build: { chunkSizeWarningLimit: 800 }, // one small single-page app: no need to split
+  // Shown in the menus, so anyone can check they have the latest version.
+  define: { __BUILD__: JSON.stringify(new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC") },
   // `npm run dev` + `npm run dev:api`: the site on :8000 talks to the local Worker on :8787
   server: { proxy: { "/api": "http://127.0.0.1:8787" } },
 });

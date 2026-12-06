@@ -140,6 +140,7 @@ function EditorMenu({ desktop }: { desktop: boolean }) {
         {mode === "own" && <DropdownMenuItem onClick={() => panel("restart")}><RotateCcw /> Start again from another draft</DropdownMenuItem>}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => closeEditor()}><X /> Close file</DropdownMenuItem>
+        <p className="px-2 pt-1.5 pb-1 font-mono text-[10px] text-muted-foreground">Version {__BUILD__}</p>
       </DropdownMenuContent>
     </DropdownMenu>
   );

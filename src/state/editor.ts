@@ -713,6 +713,8 @@ export function pendingLocal() {
 // ---------------------------------------------------------------- page lifecycle
 
 if (typeof window !== "undefined") {
+  // A failed play says so, with the reason, instead of doing nothing.
+  player.onError((m) => toast.error("Playback problem", { description: m, duration: 8000 }));
   window.addEventListener("popstate", () => { if (S().doc && sess().screen === "editor") closeEditor(); });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden" && S().doc) { saveLocal(); saveRemote().catch(() => {}); }
