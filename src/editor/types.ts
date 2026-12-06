@@ -34,6 +34,8 @@ export interface Doc {
   speakers: Record<string, { role: string }>;
   notes: string;
   time_spent_sec: number;
+  /** Start of the segment the annotator was on when last saved: where the file reopens. */
+  position?: number | null;
   review_time_sec: number;
   created: string;
   updated: string;

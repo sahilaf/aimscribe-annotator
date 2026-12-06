@@ -274,13 +274,26 @@ export function setFilter(filter: Filter) {
 
 // ---------------------------------------------------------------- moving and playing
 
-/** Segments shorter than this get a small margin each side, so a short word is heard whole. */
-const SHORT = 0.6, MARGIN = 0.15;
+/**
+ * Segments shorter than a second play with a lead-in and a tail. Phones, Bluetooth headphones and
+ * many Windows sound devices drop the first 0.1-0.3 s each time playback starts; the lead-in is
+ * what gets dropped, so the word itself is heard.
+ */
+const SHORT = 1, LEAD = 0.3, TAIL = 0.2;
 
 export function playSeg(s: Seg, from?: number) {
   if (s.end - s.start >= SHORT) return player.playRange(from ?? s.start, s.end, S().loop, s.start);
-  const a = Math.max(0, s.start - MARGIN), b = Math.min(S().duration || s.end + MARGIN, s.end + MARGIN);
+  const a = Math.max(0, s.start - LEAD), b = Math.min(S().duration || s.end + TAIL, s.end + TAIL);
   player.playRange(from != null && from > a ? from : a, b, S().loop, a);
+}
+
+/** Where to open a file: the segment you were on last time (saved with the annotation), else the first unticked one. */
+function resumeSeg(segs: Seg[], position: number | null | undefined) {
+  if (position != null && segs.length) {
+    const at = segs.find((x) => x.start >= position - 0.01) || segs[segs.length - 1];
+    return { seg: at, resumed: true };
+  }
+  return { seg: segs.find((x) => !x.checked) || segs[0], resumed: false };
 }
 
 /**
@@ -459,7 +472,7 @@ export async function startEditor(item: Item, plan: StartPlan) {
     if (out) { // the listing may be old: compare later saves with the real latest
       try { saveid = (await store.getProps(out.fileId)).properties.saveid || saveid; } catch { /* keep listing value */ }
     }
-    const first = segs.find((x) => !x.checked) || segs[0];
+    const { seg: first, resumed } = resumeSeg(segs, doc.position);
     put({
       ...EMPTY, task, item, set, doc, audioUrl: audio.url, peaks: audio.peaks, duration, owner, ownerName,
       mode: plan.kind === "review" ? "review" : "own",
@@ -468,9 +481,10 @@ export async function startEditor(item: Item, plan: StartPlan) {
     });
     useSession.setState({ loading: null });
     await offerLocalCopy();
-    player.load(audio.url);
-    if (first) player.seek(first.start);
+    const at = activeSeg();
+    player.load(audio.url, at?.start || 0);
     useSession.setState({ screen: "editor" });
+    if (resumed && at && S().segs.indexOf(at) > 0) toast("Back where you left off", { description: `Segment ${S().segs.indexOf(at) + 1} of ${S().segs.length}` });
     history.pushState({ editor: 1 }, "");
     if (S().rev !== S().savedRev) scheduleRemote();
     if (plan.kind === "own") await offerNewerDraft(item, doc, segs);
@@ -488,7 +502,8 @@ export async function startEditor(item: Item, plan: StartPlan) {
 async function offerNewerDraft(item: Item, doc: Doc, segs: Seg[]) {
   const nd = newerDraft(item, doc.created) as Source | null;
   put({ newer: nd });
-  if (!nd || segs.some((x) => x.checked) || doc.status !== "in_progress") return;
+  // Ask at once only if the file has hardly been touched; otherwise the banner offers it, with a warning.
+  if (!nd || segs.some((x) => x.checked) || (doc.time_spent_sec || 0) > 30 || doc.status !== "in_progress") return;
   const choice = await ask("A newer draft is ready",
     `The pre-cleaned draft (${nd.label}) was updated ${fmtAgo(nd.modifiedTime!)}, after you started this file. ` +
     "Nothing is ticked yet, so you can switch to it without losing checked work.",
@@ -545,7 +560,7 @@ async function offerLocalCopy() {
   let saveid = s.saveid;
   const outputFileId = s.outputFileId || saved.outputFileId || null;
   if (!same && outputFileId) saveid = (await sess().store!.getProps(outputFileId).catch(() => null))?.properties?.saveid || saveid;
-  put({ doc: saved.doc, segs, activeId: (segs.find((x) => !x.checked) || segs[0])?.id || null, outputFileId, saveid, rev: 1 });
+  put({ doc: saved.doc, segs, activeId: resumeSeg(segs, saved.doc.position).seg?.id || null, outputFileId, saveid, rev: 1 });
 }
 
 // ---------------------------------------------------------------- saving
@@ -556,7 +571,10 @@ function buildDoc(): Doc {
   const present = new Set(segments.map((x) => x.speaker));
   const speakers: Doc["speakers"] = {};
   for (const k of present) if (k !== BACKGROUND && k !== UNSURE) speakers[k] = s.doc!.speakers[k] || { role: "" };
-  return { ...s.doc!, speakers, segments };
+  // The segment you are on, so reopening the file (on any device) picks up there. A reviewer
+  // moving around does not change where the annotator resumes.
+  const position = s.mode === "own" ? activeSeg(s)?.start ?? s.doc!.position ?? null : s.doc!.position ?? null;
+  return { ...s.doc!, speakers, segments, position };
 }
 
 let warnedFull = false;
