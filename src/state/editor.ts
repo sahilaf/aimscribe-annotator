@@ -390,7 +390,9 @@ export function reopen() {
 export async function review(status: Extract<Status, "reviewed" | "returned">) {
   const note = status === "returned"
     ? await prompt("Return to annotator", "What should they fix? They see this note when they open the file.", "", { multiline: true, ok: "Return" })
-    : await prompt("Accept annotation", "Note for the annotator (optional)", "", { multiline: true, ok: "Accept" });
+    : S().owner === sess().user?.email
+      ? await prompt("Accept your annotation", "Note (optional), e.g. what was checked.", "", { multiline: true, ok: "Accept" })
+      : await prompt("Accept annotation", "Note for the annotator (optional)", "", { multiline: true, ok: "Accept" });
   if (note == null) return;
   const u = sess().user!;
   commit({ doc: { ...S().doc!, status, review: { by: u.email, name: u.name, at: new Date().toISOString(), note } } });

@@ -20,6 +20,7 @@ import {
   setSpeaker, toggleOverlap, saveRemote, markDone, reopen, review, speakersOf, useNewerDraft,
 } from "@/state/editor";
 import { prompt } from "@/state/dialogs";
+import { useSession } from "@/state/session";
 import { setNotes } from "@/state/editor";
 import { docToSRT, BACKGROUND, UNSURE } from "@/lib/formats.js";
 import { fmtAgo, fmtTime } from "@/lib/util.js";
@@ -79,6 +80,16 @@ export function ChecksButton() {
 export function PrimaryAction({ compact = false }: { compact?: boolean }) {
   const status = useEditor((s) => s.doc?.status);
   const mode = useEditor((s) => s.mode);
+  const isAdmin = useSession((s) => !!s.me?.isAdmin);
+  // An admin can approve a file they corrected themselves (the project lead is often the only reviewer).
+  if (mode === "own" && isAdmin && status === "done") {
+    return (
+      <div className="flex gap-2">
+        <Button variant="outline" className={cn(compact ? "h-9" : "h-10")} onClick={reopen}>Reopen</Button>
+        <Button variant="ink" className={cn(compact ? "h-9" : "h-10 px-5")} onClick={() => review("reviewed")}><ShieldCheck /> Accept</Button>
+      </div>
+    );
+  }
   if (mode === "review") {
     return (
       <div className="flex gap-2">
@@ -94,6 +105,7 @@ export function PrimaryAction({ compact = false }: { compact?: boolean }) {
 function EditorMenu({ desktop }: { desktop: boolean }) {
   const mode = useEditor((s) => s.mode);
   const status = useEditor((s) => s.doc?.status);
+  const isAdmin = useSession((s) => !!s.me?.isAdmin);
   const item = useEditor((s) => s.item);
   const outputName = useEditor((s) => s.outputName);
   const [autoplay, setAutoplay] = useState(prefOn("autoplay"));
@@ -114,7 +126,10 @@ function EditorMenu({ desktop }: { desktop: boolean }) {
                 <DropdownMenuItem onClick={() => review("returned")}><RotateCcw /> Return with a note</DropdownMenuItem>
               </>
             ) : status === "done" || status === "reviewed" ? (
-              <DropdownMenuItem onClick={reopen}><RotateCcw /> Reopen</DropdownMenuItem>
+              <>
+                {isAdmin && status === "done" && <DropdownMenuItem onClick={() => review("reviewed")}><ShieldCheck /> Accept</DropdownMenuItem>}
+                <DropdownMenuItem onClick={reopen}><RotateCcw /> Reopen</DropdownMenuItem>
+              </>
             ) : (
               <DropdownMenuItem onClick={markDone}><Check /> Mark as done</DropdownMenuItem>
             )}
