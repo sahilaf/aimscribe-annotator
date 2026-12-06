@@ -1,6 +1,6 @@
 // Tests for the pure modules. Run from the repo root:  npm test (in annotator/)
 import assert from "node:assert/strict";
-import { buildProject, annotatorTag, FOLDER, itemStatus, forTask, myTasks } from "../src/lib/project.js";
+import { buildProject, annotatorTag, FOLDER, itemStatus, forTask, myTasks, newerDraft } from "../src/lib/project.js";
 import { parseTranscript, newDoc, checkDoc, docToSRT, docToRTTM, renderMarked, stripMarks, docProperties, speakerList } from "../src/lib/formats.js";
 import { parseWav, wavPeaks, synthWav } from "../src/lib/audio.js";
 
@@ -76,6 +76,20 @@ test("diarization doc: hint text without marks, task field, own checks, RTTM", (
   assert.equal(docProperties(newDoc({ audio, sourceLabel: "x", user, segments: [] }), "s").task, undefined);
   assert.equal(docToRTTM(doc).split(String.fromCharCode(10))[0], "SPEAKER G01 1 0.000 2.000 <NA> <NA> S1 <NA> <NA>");
   assert.equal(docToRTTM(doc).trim().split(String.fromCharCode(10)).length, 3); // "?" left out
+});
+
+test("newer draft: a re-run pre-clean after the annotation was started is offered", () => {
+  const p = buildProject([
+    { id: "ts", name: "test_set", mimeType: FOLDER, parent: "r" }, { id: "a", name: "audio16k", mimeType: FOLDER, parent: "ts" },
+    { id: "ann", name: "annotation", mimeType: FOLDER, parent: "ts" }, { id: "dr", name: "drafts_scribe", mimeType: FOLDER, parent: "ts" },
+    { id: "1", name: "G01.wav", mimeType: "x", parent: "a" },
+    { id: "2", name: "G01.json", mimeType: "x", parent: "ann", modifiedTime: "2026-12-05T07:00:00Z" },
+    { id: "3", name: "G01.json", mimeType: "x", parent: "dr", modifiedTime: "2026-11-20T00:00:00Z" },
+  ], [{ id: "r", name: "work" }]);
+  const it = p.sets[0].items[0];
+  assert.equal(newerDraft(it, "2026-11-28T19:03:00Z")?.label, "annotation/G01.json"); // started before the re-run
+  assert.equal(newerDraft(it, "2026-12-05T07:00:30Z"), null); // started after it (within a minute counts as the same)
+  assert.equal(newerDraft(it, ""), null);
 });
 
 test("annotator tag", () => {

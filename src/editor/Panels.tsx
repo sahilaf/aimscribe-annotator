@@ -80,7 +80,7 @@ const KEYS: [string[], string][] = [
   [["Ctrl", "Enter"], "Tick, next segment, play"], [["Ctrl", "↓"], "Next segment"], [["Ctrl", "↑"], "Previous segment"],
   [["Ctrl", "⇧", "←/→"], "Back or forward 2 s"], [["Alt", "["], "Start at the playhead"], [["Alt", "]"], "End at the playhead"],
   [["Alt", "1…9"], "Speaker S1…S9"], [["Alt", "0"], "Background voice"], [["Alt", "O"], "Toggle overlap"], [["Alt", "U"], "Insert [অস্পষ্ট]"],
-  [["Alt", "S"], "Split at the playhead"], [["Alt", "M"], "Merge with next"], [["Ctrl", "S"], "Save to Drive now"],
+  [["Alt", "S"], "Split at the playhead"], [["Alt", "M"], "Merge with next"], [["Alt", "N"], "New segment after this one"], [["Ctrl", "S"], "Save to Drive now"],
   [["Ctrl", "Z"], "Undo (outside the text box)"], [["Ctrl", "⇧", "Z"], "Redo"],
 ];
 

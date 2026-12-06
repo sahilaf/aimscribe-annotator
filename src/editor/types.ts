@@ -60,7 +60,7 @@ export interface Output {
   task?: Task;
 }
 
-export interface Source { fileId: string; name: string; label: string; ext: string; rank: number }
+export interface Source { fileId: string; name: string; label: string; ext: string; rank: number; modifiedTime?: string }
 
 export interface Item {
   key: string;

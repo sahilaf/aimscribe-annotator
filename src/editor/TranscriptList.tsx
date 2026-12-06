@@ -3,7 +3,7 @@ import { Check, Play, SlidersHorizontal, RotateCcw, Plus, UserRound } from "luci
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useEditor, setActive, setText, toggleChecked, setSpeaker, visibleSegs, playSeg, replay, setFilter, type Filter } from "@/state/editor";
+import { useEditor, setActive, setText, toggleChecked, setSpeaker, visibleSegs, playSeg, replay, setFilter, insertAfter, type Filter } from "@/state/editor";
 import { renderMarked, stripMarks, hasFlags, BACKGROUND, UNSURE } from "@/lib/formats.js";
 import { fmtTime } from "@/lib/util.js";
 import { speakerColor } from "./colors";
@@ -68,6 +68,7 @@ export function TranscriptList({ variant, scrollRef }: { variant: "desktop" | "m
   const scrollTick = useEditor((s) => s.scrollTick);
   const focusTick = useEditor((s) => s.focusTick);
   const roles = useEditor((s) => s.doc?.speakers);
+  const duration = useEditor((s) => s.duration);
   const lanes = useLanes();
   const lanesKey = lanes.join("|");
   const index = useMemo(() => new Map(segs.map((s, i) => [s.id, i])), [segs]);
@@ -94,12 +95,57 @@ export function TranscriptList({ variant, scrollRef }: { variant: "desktop" | "m
   }
   if (!visible.length) return <p className="mt-16 text-center text-sm text-muted-foreground">Nothing left with this filter.</p>;
 
+  const gapAfter = (i: number) => (segs[i + 1]?.start ?? duration) - segs[i].end;
   return (
-    <div className={variant === "desktop" ? "mx-auto max-w-[860px] space-y-1 px-6 pt-4 pb-24" : "space-y-0.5 pt-2 pb-32"}>
-      {visible.map((s) => (
-        <SegmentRow key={s.id} seg={s} n={(index.get(s.id) ?? 0) + 1} active={s.id === activeId} variant={variant}
-          lanesKey={lanesKey} role={roles?.[s.speaker]?.role || ""} focusTick={s.id === activeId ? focusTick : 0} />
-      ))}
+    <div className={variant === "desktop" ? "mx-auto max-w-[860px] px-6 pt-4 pb-24" : "pt-2 pb-32"}>
+      {filter === "all" && <InsertGap prevId={null} gap={segs[0].start} variant={variant} />}
+      {visible.map((s) => {
+        const i = index.get(s.id) ?? 0;
+        return (
+          <div key={s.id}>
+            <SegmentRow seg={s} n={i + 1} active={s.id === activeId} variant={variant}
+              lanesKey={lanesKey} role={roles?.[s.speaker]?.role || ""} focusTick={s.id === activeId ? focusTick : 0} />
+            <InsertGap prevId={s.id} gap={gapAfter(i)} variant={variant} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The "+" after every segment: adds a segment in the gap up to the next one, for speech the draft
+ * missed. A gap of a second or more is labelled, since that is where missed speech usually is.
+ */
+function InsertGap({ prevId, gap, variant }: { prevId: string | null; gap: number; variant: "desktop" | "mobile" }) {
+  const long = gap >= 1;
+  const label = long ? `${gap.toFixed(1)} s not transcribed` : "Add a segment here";
+  const btn = (
+    <button
+      onClick={(e) => { e.stopPropagation(); insertAfter(prevId); }}
+      title="Add a segment here, for speech the draft missed (Alt+N)"
+      aria-label={prevId ? "Add a segment after this one" : "Add a segment before the first one"}
+      className={cn("inline-flex h-6 shrink-0 items-center gap-1 rounded-full border bg-card pr-2 pl-1 text-[11px] transition",
+        "hover:border-primary hover:text-primary focus-visible:border-primary focus-visible:outline-none",
+        long ? "border-primary/40 text-primary" : "text-muted-foreground")}
+    >
+      <Plus className="size-3.5" />
+      <span className={cn("font-mono", !long && variant === "desktop" && "hidden group-hover/ins:inline")}>{long ? label : "Add"}</span>
+    </button>
+  );
+  if (variant === "desktop") {
+    return (
+      <div className="group/ins flex h-6 items-center gap-2 pr-14 pl-[189px]">
+        <span className={cn("h-px flex-1 transition", long ? "bg-primary/25" : "bg-transparent group-hover/ins:bg-border")} />
+        <span className={cn("transition", !long && "opacity-40 group-hover/ins:opacity-100 focus-within:opacity-100")}>{btn}</span>
+        <span className={cn("h-px flex-1 transition", long ? "bg-primary/25" : "bg-transparent group-hover/ins:bg-border")} />
+      </div>
+    );
+  }
+  return (
+    <div className="grid grid-cols-[52px_1fr] gap-x-1 pr-3">
+      <div className="relative"><span className="absolute inset-y-0 left-[22px] w-px bg-border" /></div>
+      <div className="flex h-7 items-center px-3">{btn}</div>
     </div>
   );
 }

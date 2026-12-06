@@ -4,7 +4,7 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { uid, clamp, fmtAgo, debounce } from "@/lib/util.js";
-import { annotatorTag, outputName } from "@/lib/project.js";
+import { annotatorTag, outputName, newerDraft } from "@/lib/project.js";
 import {
   parseTranscript, newDoc, sortSegments, speakerList, docProperties, checkDoc, hasFlags, BACKGROUND, UNSURE, SCHEMA,
 } from "@/lib/formats.js";
@@ -12,7 +12,7 @@ import { prepareAudio } from "@/lib/audio.js";
 import { player } from "@/editor/player";
 import { ask, confirm, prompt } from "./dialogs";
 import { useSession, loadProject, loadOverview } from "./session";
-import type { DataSet, Doc, Item, Peaks, Seg, StartPlan, Status, Task } from "@/editor/types";
+import type { DataSet, Doc, Item, Peaks, Seg, Source, StartPlan, Status, Task } from "@/editor/types";
 
 export type Filter = "all" | "unchecked" | "flagged";
 interface Snap { segs: Seg[]; speakers: Doc["speakers"]; activeId: string | null }
@@ -47,13 +47,15 @@ export interface EditorState {
   scrollTick: number; // bumps when the active row should scroll into view
   focusTick: number; // bumps when the active row's text box should take focus
   panel: null | "sheet" | "checks" | "speakers" | "keys" | "restart";
+  /** A machine draft newer than this annotation (the pre-clean was run again after it was started). */
+  newer: Source | null;
 }
 
 const EMPTY: EditorState = {
   task: "transcript", item: null, set: null, doc: null, audioUrl: "", peaks: null, duration: 0, owner: "", ownerName: "", mode: "own",
   outputFileId: null, saveid: null, outputName: "", segs: [], activeId: null, filter: "all", rev: 0, savedRev: 0,
   timeDirty: false, saving: false, saveError: null, lastSaved: null, past: [], future: [], loop: false,
-  scrollTick: 0, focusTick: 0, panel: null,
+  scrollTick: 0, focusTick: 0, panel: null, newer: null,
 };
 
 export const useEditor = create<EditorState>(() => ({ ...EMPTY }));
@@ -272,8 +274,32 @@ export function setFilter(filter: Filter) {
 
 // ---------------------------------------------------------------- moving and playing
 
+/** Segments shorter than this get a small margin each side, so a short word is heard whole. */
+const SHORT = 0.6, MARGIN = 0.15;
+
 export function playSeg(s: Seg, from?: number) {
-  player.playRange(from ?? s.start, s.end, S().loop, s.start);
+  if (s.end - s.start >= SHORT) return player.playRange(from ?? s.start, s.end, S().loop, s.start);
+  const a = Math.max(0, s.start - MARGIN), b = Math.min(S().duration || s.end + MARGIN, s.end + MARGIN);
+  player.playRange(from != null && from > a ? from : a, b, S().loop, a);
+}
+
+/**
+ * "+" after a segment (or before the first, prevId null): a new segment in the gap up to the next
+ * one, for speech the draft missed. The speaker starts as "?" so it has to be chosen.
+ */
+export function insertAfter(prevId: string | null) {
+  const s = S();
+  const i = prevId ? s.segs.findIndex((x) => x.id === prevId) : -1;
+  const prev = i >= 0 ? s.segs[i] : null;
+  const next = s.segs[i + 1] || null;
+  const from = prev ? prev.end : 0;
+  const to = next ? next.start : s.duration;
+  const roomy = to - from >= 0.3;
+  const start = r2(roomy ? from : Math.max(0, from - 0.5));
+  const end = r2(roomy ? Math.min(to, from + 20) : Math.min(s.duration, from + 1.5)); // no gap: overlap; move the edges after
+  const seg: Seg = { id: uid(), start, end, speaker: UNSURE, text: "", overlap: !roomy && !!next, checked: false, draft: "" };
+  commit({ segs: sortSegments([...s.segs, seg]), activeId: seg.id, filter: "all", scrollTick: s.scrollTick + 1, focusTick: s.focusTick + (coarse() ? 0 : 1) });
+  playSeg(seg);
 }
 
 let freePlay = false; // after a tap outside the active segment, play runs on
@@ -447,11 +473,38 @@ export async function startEditor(item: Item, plan: StartPlan) {
     useSession.setState({ screen: "editor" });
     history.pushState({ editor: 1 }, "");
     if (S().rev !== S().savedRev) scheduleRemote();
+    if (plan.kind === "own") await offerNewerDraft(item, doc, segs);
   } catch (e) {
     console.error(e);
     useSession.setState({ loading: null });
     toast.error(`Could not open ${item.base}`, { description: (e as Error).message });
   }
+}
+
+/**
+ * The latest draft should be what people work on. If the pre-clean was run again after this file was
+ * started: with nothing ticked yet, offer to switch at once; otherwise a banner offers it (NewerDraftBanner).
+ */
+async function offerNewerDraft(item: Item, doc: Doc, segs: Seg[]) {
+  const nd = newerDraft(item, doc.created) as Source | null;
+  put({ newer: nd });
+  if (!nd || segs.some((x) => x.checked) || doc.status !== "in_progress") return;
+  const choice = await ask("A newer draft is ready",
+    `The pre-cleaned draft (${nd.label}) was updated ${fmtAgo(nd.modifiedTime!)}, after you started this file. ` +
+    "Nothing is ticked yet, so you can switch to it without losing checked work.",
+    [{ label: "Keep mine", value: "keep", variant: "ghost" }, { label: "Use the new draft", value: "new", variant: "ink" }], "keep");
+  if (choice === "new") await restart({ kind: "new", source: nd });
+}
+
+/** From the banner: start again from the newer draft (confirms first when work would be replaced). */
+export async function useNewerDraft() {
+  const s = S();
+  if (!s.newer) return;
+  const ticked = s.segs.filter((x) => x.checked).length;
+  if (ticked && !(await confirm("Start from the new draft?",
+    `Your ${ticked} ticked segment${ticked > 1 ? "s" : ""} and edits on this file will be replaced by the new draft. This cannot be undone.`,
+    "Start from the new draft", "Cancel", true))) return;
+  await restart({ kind: "new", source: s.newer });
 }
 
 function mediaDuration(url: string): Promise<number> {

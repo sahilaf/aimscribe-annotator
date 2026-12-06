@@ -140,6 +140,11 @@ left edge, a floating player, and **Edit segment** for a sheet with a zoomed wav
 handles. Tap a segment to hear it; the orange **Check & next** ticks it and plays the next one;
 **Mark as done** sends it for review. Keyboard shortcuts are under **⋯ → Keyboard shortcuts**.
 
+When the pre-clean is run again after you started a file (new rules or word lists), the newest draft is
+offered: with nothing ticked yet the app asks whether to switch when you open the file; otherwise a
+banner offers **Start from the new draft** (it asks first, because ticked work is replaced). Such files
+show **New draft** in the file list.
+
 Diarization has its own screen, built around the speaker lanes: a large timeline with one lane per
 person and the draft words inside each turn, an orange band wherever two people talk at once, the
 selected turn's speaker and times below, and the list of turns beside it. Press **1–9** (or drag a

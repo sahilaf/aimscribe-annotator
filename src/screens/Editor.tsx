@@ -16,8 +16,8 @@ import { ChecksDialog, SpeakersDialog, KeysDialog, RestartDialog, useIssues } fr
 import { player } from "@/editor/player";
 import { openGuide } from "@/components/Guide";
 import {
-  useEditor, activeSeg, closeEditor, undo, redo, togglePlay, replay, checkAndNext, step, boundaryHere, split, mergeNext,
-  setSpeaker, toggleOverlap, saveRemote, markDone, reopen, review, speakersOf,
+  useEditor, activeSeg, closeEditor, undo, redo, togglePlay, replay, checkAndNext, step, boundaryHere, split, mergeNext, insertAfter,
+  setSpeaker, toggleOverlap, saveRemote, markDone, reopen, review, speakersOf, useNewerDraft,
 } from "@/state/editor";
 import { prompt } from "@/state/dialogs";
 import { setNotes } from "@/state/editor";
@@ -197,6 +197,24 @@ export function ReviewBanner() {
   );
 }
 
+/** A newer pre-cleaned draft exists than the one this annotation started from. */
+export function NewerDraftBanner() {
+  const newer = useEditor((s) => s.newer);
+  const mode = useEditor((s) => s.mode);
+  if (!newer || mode !== "own") return null;
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-3 border-b bg-primary/8 px-5 py-2.5 text-sm">
+      <RotateCcw className="size-4 shrink-0 text-primary" />
+      <p className="min-w-0 flex-1">
+        <span className="font-medium">A newer draft is available</span>
+        <span className="text-muted-foreground"> · {newer.label}, updated {fmtAgo(newer.modifiedTime || "")}. It has the latest spellings and drug tags.</span>
+      </p>
+      <Button size="sm" variant="outline" className="h-8" onClick={() => useEditor.setState({ newer: null })}>Not now</Button>
+      <Button size="sm" className="h-8" onClick={useNewerDraft}>Start from the new draft</Button>
+    </div>
+  );
+}
+
 function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -221,6 +239,7 @@ function useShortcuts() {
         if (k === "BracketRight") { take(); return boundaryHere("end"); }
         if (k === "KeyS") { take(); const el = document.querySelector<HTMLTextAreaElement>("textarea.transcript-text"); return split(el && document.activeElement === el ? el.selectionStart : null); }
         if (k === "KeyM") { take(); return mergeNext(); }
+        if (k === "KeyN") { take(); return insertAfter(a?.id ?? null); }
         if (k === "KeyO" && a) { take(); return toggleOverlap(a.id); }
         if (k === "KeyU") { take(); return insertText("[অস্পষ্ট]"); }
         if (k === "Digit0" && a) { take(); return setSpeaker(a.id, BACKGROUND); }
@@ -248,6 +267,7 @@ export function Editor() {
       <div className="flex h-dvh flex-col">
         <Header desktop />
         <ReviewBanner />
+        <NewerDraftBanner />
         <div className="flex min-h-0 flex-1">
           <main ref={listRef} className="min-w-0 flex-1 overflow-y-auto">
             <div className="sticky top-0 z-[5] border-b bg-background/85 backdrop-blur-md">
@@ -275,6 +295,7 @@ export function Editor() {
     <div className="flex h-dvh flex-col">
       <Header desktop={false} />
       <ReviewBanner />
+      <NewerDraftBanner />
       <div className="shrink-0 border-b bg-card px-3 pt-2 pb-1"><TimelineCanvas compact /></div>
       <main ref={listRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="sticky top-0 z-[5] bg-background/90 px-3 py-2 backdrop-blur-md">

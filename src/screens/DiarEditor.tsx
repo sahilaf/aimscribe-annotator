@@ -2,7 +2,7 @@
 // screen is built around speaker lanes: big timeline, one lane per person, drag a turn to another
 // lane (or press 1–9) to change its speaker, drag its ends to fix the timing. The draft words are
 // shown only as a hint of who is talking; nothing is typed here. Saved to {set}/diarization/.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, BookOpen, Check, CircleAlert, Cloud, Download, FileJson, Keyboard, Merge, MoreHorizontal, Play, Plus, Redo2, RotateCcw,
   Scissors, Trash2, Undo2, Users, X, CircleCheck, AudioLines,
@@ -25,9 +25,9 @@ import { player } from "@/editor/player";
 import {
   useEditor, activeSeg, closeEditor, undo, redo, togglePlay, replay, checkAndNext, step, boundaryHere, split, nudge,
   setSpeaker, saveRemote, removeActive, mergeNextSame, speakerByNumber, addAtPlayhead, setActive, tapTimeline, moveBoundary,
-  renumberSpeakers, playSeg,
+  renumberSpeakers, playSeg, insertAfter,
 } from "@/state/editor";
-import { download, currentDoc, SaveStatus, ChecksButton, PrimaryAction, ReviewBanner } from "./Editor";
+import { download, currentDoc, SaveStatus, ChecksButton, PrimaryAction, ReviewBanner, NewerDraftBanner } from "./Editor";
 import { docToRTTM, BACKGROUND, UNSURE } from "@/lib/formats.js";
 import { fmtTime } from "@/lib/util.js";
 import { useDesktop, useDark } from "@/hooks/use-media";
@@ -249,8 +249,24 @@ function TurnCard() {
 
 type LF = "all" | "unchecked" | "problems";
 
+/** "+" between turns: a new turn in the gap, for speech the draft missed. Gaps of 1 s or more are labelled. */
+function TurnGap({ prevId, gap }: { prevId: string | null; gap: number }) {
+  const long = gap >= 1;
+  return (
+    <div className="group/ins flex h-6 items-center border-b border-dashed px-4">
+      <button onClick={() => insertAfter(prevId)} title="Add a turn here, for speech the draft missed"
+        aria-label={prevId ? "Add a turn after this one" : "Add a turn before the first one"}
+        className={cn("ml-[88px] inline-flex h-5 items-center gap-1 rounded-full px-1.5 font-mono text-[10px] transition hover:bg-primary/10 hover:text-primary",
+          long ? "text-primary" : "text-muted-foreground opacity-50 group-hover/ins:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100")}>
+        <Plus className="size-3" />{long ? `${gap.toFixed(1)} s gap` : "add turn"}
+      </button>
+    </div>
+  );
+}
+
 function TurnList() {
   const segs = useEditor((s) => s.segs);
+  const duration = useEditor((s) => s.duration);
   const activeId = useEditor((s) => s.activeId);
   const scrollTick = useEditor((s) => s.scrollTick);
   const lanes = useDiarLanes();
@@ -275,8 +291,10 @@ function TurnList() {
         ))}
       </div>
       <div ref={box} className="min-h-0 flex-1 overflow-y-auto">
+        {f === "all" && <TurnGap prevId={null} gap={segs[0]?.start ?? 0} />}
         {rows.map(({ s, i }) => (
-          <button key={s.id} data-id={s.id} onClick={() => setActive(s.id, { play: true })}
+          <Fragment key={s.id}>
+          <button data-id={s.id} onClick={() => setActive(s.id, { play: true })}
             className={cn("flex w-full items-center gap-3 border-b px-4 py-2 text-left text-sm hover:bg-accent/60", s.id === activeId && "bg-primary/8 ring-1 ring-inset ring-primary/40")}>
             <span className="w-8 font-mono text-[11px] text-muted-foreground tabular">{i + 1}</span>
             <span className="w-14 font-mono text-[11px] text-muted-foreground tabular">{fmtTime(s.start, 0)}</span>
@@ -286,6 +304,8 @@ function TurnList() {
             <span className="min-w-0 flex-1 truncate text-muted-foreground">{s.text || <i>no words</i>}</span>
             {bad.has(i) ? <CircleAlert className="size-3.5 shrink-0 text-destructive" /> : s.checked ? <Check className="size-3.5 shrink-0 text-success" /> : <span className="size-3.5" />}
           </button>
+          <TurnGap prevId={s.id} gap={(segs[i + 1]?.start ?? duration) - s.end} />
+          </Fragment>
         ))}
         {!rows.length && <p className="p-6 text-center text-sm text-muted-foreground">Nothing with this filter.</p>}
       </div>
@@ -462,6 +482,7 @@ export function DiarEditor() {
       <div className="flex h-dvh flex-col">
         <Header desktop onKeys={() => setKeys(true)} />
         <ReviewBanner />
+        <NewerDraftBanner />
         <section className="shrink-0 border-b bg-card">
           <div className="flex max-h-[52vh] overflow-y-auto pt-2">
             <DiarLaneLabels />
@@ -492,6 +513,7 @@ export function DiarEditor() {
     <div className="flex h-dvh flex-col">
       <Header desktop={false} onKeys={() => setKeys(true)} />
       <ReviewBanner />
+      <NewerDraftBanner />
       <div className="flex shrink-0 border-b bg-card pt-2 pb-1">
         <DiarLaneLabels compact />
         <div className="min-w-0 flex-1 pr-3 pl-1"><DiarTimeline compact /></div>

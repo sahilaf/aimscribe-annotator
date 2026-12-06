@@ -272,12 +272,18 @@ function FileRow({ item, first }: { item: Item; first: boolean }) {
   const me = useSession((s) => s.user!.email);
   const st = itemStatus(item);
   const lead = item.outputs.find((o) => o.status === st) || item.outputs[0];
+  const own = item.outputs.find((o) => o.annotator === me);
+  const fresh = item.sources[0]?.modifiedTime;
+  const newDraft = !!own && !!fresh && own.status === "in_progress" && Date.parse(fresh) > Date.parse(own.updated) + 60e3;
   return (
     <button onClick={() => openItem(item)}
       className={cn("group flex w-full items-center gap-4 px-4 py-3.5 text-left transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none sm:px-5", !first && "border-t")}>
       <StatusPad status={st} progress={lead && lead.total ? lead.checked / lead.total : 0} />
       <div className="min-w-0 flex-1">
-        <p className="font-semibold tracking-tight">{item.base}</p>
+        <p className="flex items-center gap-2 font-semibold tracking-tight">
+          {item.base}
+          {newDraft && <span className="rounded-full bg-primary/12 px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-primary" title="The pre-cleaned draft was updated after you started this file">New draft</span>}
+        </p>
         <p className="truncate font-mono text-xs text-muted-foreground">
           {fmtMB(item.audio.size)} · {item.sources[0]?.label || "no draft"}
         </p>

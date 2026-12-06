@@ -139,7 +139,7 @@ export function buildProject(entries, roots) {
     const rel = e.parent === sid ? e.name : `${folder?.name || "?"}/${e.name}`;
     const dir = (folder?.name || "").toLowerCase();
     item.sources.push({
-      fileId: e.id, name: e.name, label: rel, ext,
+      fileId: e.id, name: e.name, label: rel, ext, modifiedTime: e.modifiedTime || "",
       rank: (e.parent === sid ? 5 : SOURCE_RANK[dir] ?? (inOutput ? 6 : 7)) * 10 + (EXT_RANK[ext] ?? 9),
     });
   }
@@ -155,6 +155,18 @@ export function buildProject(entries, roots) {
   });
   out.sort((a, b) => naturalCompare(a.name, b.name));
   return { sets: out, count: out.reduce((n, s) => n + s.items.length, 0) };
+}
+
+/**
+ * A draft newer than the annotation: the pre-clean was run again (new rules or word lists), or a
+ * pre-cleaned draft appeared, after the annotator started. `startedAt` is the annotation's created time.
+ * Returns that source, or null. Only machine drafts count, not other people's annotations.
+ */
+export function newerDraft(item, startedAt) {
+  if (!startedAt) return null;
+  const src = item.sources[0]; // the best draft there is now (pre-cleaned first), whichever one the annotation came from
+  if (!src || !src.modifiedTime) return null;
+  return Date.parse(src.modifiedTime) > Date.parse(startedAt) + 60e3 ? src : null;
 }
 
 /** Overall status of an item for the file list: the most advanced output wins. */
