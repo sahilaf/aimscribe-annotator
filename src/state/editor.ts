@@ -439,7 +439,7 @@ export async function startEditor(item: Item, plan: StartPlan) {
     ]);
     loading("Drawing the waveform");
     const audio = await prepareAudio(buf, item.audio.mimeType);
-    const duration: number = audio.peaks?.duration || (await mediaDuration(audio.url));
+    const duration: number = audio.peaks?.duration || audio.duration || (await mediaDuration(audio.url));
     let doc: Doc, owner = user.email, ownerName = user.name;
     if (plan.kind !== "new") {
       doc = JSON.parse(text!);
@@ -484,7 +484,7 @@ export async function startEditor(item: Item, plan: StartPlan) {
     useSession.setState({ loading: null });
     await offerLocalCopy();
     const at = activeSeg();
-    player.load(audio.url, at?.start || 0);
+    player.load(audio.url, at?.start || 0, audio.pcm); // WAV: every play is a clip cut from this (see editor/player.ts)
     useSession.setState({ screen: "editor" });
     if (resumed && at && S().segs.indexOf(at) > 0) toast("Back where you left off", { description: `Segment ${S().segs.indexOf(at) + 1} of ${S().segs.length}` });
     history.pushState({ editor: 1 }, "");
@@ -680,7 +680,7 @@ export async function closeEditor(skipSave = false) {
   clearTimeout(timer);
   firstUnsynced = 0;
   player.unload();
-  URL.revokeObjectURL(s.audioUrl);
+  if (s.audioUrl) URL.revokeObjectURL(s.audioUrl);
   put({ ...EMPTY });
   const back = sess().returnTo;
   useSession.setState({ screen: back });

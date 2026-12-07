@@ -1,24 +1,41 @@
-// Audio for the whole app: "play this range and stop", seeking, and a time feed for the canvases
-// (pushed every frame while playing, without React re-renders).
+// Audio for the whole app: "play this range and stop", play on, seeking, and a time feed for the
+// canvases (pushed every frame while playing, without React re-renders).
 //
-// iPhones (Safari, and Chrome, which uses Safari's engine there) need care:
-// - Audio is not loaded until it is first played, and until it is loaded a seek is ignored, so the
-//   first play would start at 0:00. A seek or play before loading is kept and applied as soon as
-//   the length is known; the first play runs muted until then.
-// - While the app is in the background the system can drop the loaded audio, leaving the element
-//   stuck. On return (or on an error) the element is rebuilt from the same recording.
-// - A failed play is reported (onError) instead of doing nothing, and the element is rebuilt so
-//   the next tap works.
-// (An earlier version routed audio through an always-open AudioContext; phones suspend it in the
-// background and play then stayed silent, so plain <audio> is used. Short segments are protected
-// by a lead-in instead; see playSeg in state/editor.ts.)
+// WAV recordings (all of ours) never seek. Every play cuts the range it needs from the recording in
+// memory into a small WAV clip (wavClip) and plays that from 0:00 on a fresh <audio>. iPhones
+// (Safari, and Chrome, which uses Safari's engine there) cannot reliably seek inside audio held in
+// memory: a jump was ignored and playback started at 0:00 or ran on. A clip also starts and ends
+// exactly where asked. Playing on uses clips of up to CHUNK seconds that follow each other.
+//
+// Other formats fall back to one element holding the whole recording, with seeks.
+//
+// History: an always-open AudioContext route was removed (phones suspend it in the background and
+// play stayed silent). Short segments are protected by a lead-in; see playSeg in state/editor.ts.
 import { useSyncExternalStore, useEffect, useState } from "react";
+import { wavClip } from "@/lib/audio.js";
+
+export interface Pcm {
+  buf: ArrayBuffer;
+  info: { format: number; channels: number; sampleRate: number; bits: number; dataOffset: number; dataLength: number };
+}
 
 const hasAudio = typeof Audio !== "undefined";
-let url = "";
-let stopAt: number | null = null;
+const CHUNK = 600; // seconds per clip when playing on
+
+let pcm: Pcm | null = null; // WAV: the sound data every clip is cut from
+let length = 0; // recording length in seconds (WAV)
+let full = ""; // whole-recording URL (other formats only)
+let clipUrl = "";
+let offset = 0; // recording time at the clip's 0:00
+let clipEnd = 0; // recording time where the clip ends
+let onClip = false; // a clip is playing; the time comes from it
+let position = 0; // the playhead otherwise
+let mode: "range" | "on" | null = null;
+let rangeTo = 0;
 let loopFrom: number | null = null;
-let pendingSeek: number | null = null; // a seek made before the audio was loaded
+let stopAt: number | null = null; // other formats: where a range stops
+let pendingSeek: number | null = null; // other formats: a seek before the audio was loaded
+let rate = hasAudio ? Number(localStorage.getItem("aimscribe:rate") || 1) : 1;
 let raf = 0;
 const timeSubs = new Set<(t: number) => void>();
 const stateSubs = new Set<() => void>();
@@ -29,46 +46,58 @@ function make() {
   const a = new Audio();
   a.preload = "auto";
   a.setAttribute("playsinline", "");
+  a.playbackRate = rate;
   // Events from an element that has since been replaced are ignored.
   const mine = (f: () => void) => () => { if (a === el) f(); };
   a.addEventListener("play", mine(() => { if (!raf) raf = requestAnimationFrame(frame); notify(); }));
-  a.addEventListener("pause", mine(() => { emit(); notify(); }));
+  a.addEventListener("pause", mine(() => {
+    if (pcm && onClip) { position = Math.min(clipEnd, offset + (a.currentTime || 0)); onClip = false; }
+    emit();
+    notify();
+  }));
+  a.addEventListener("ended", mine(onEnded));
   a.addEventListener("timeupdate", mine(checkStop));
   a.addEventListener("seeked", mine(emit));
-  a.addEventListener("ratechange", mine(notify));
   a.addEventListener("loadedmetadata", mine(() => {
-    if (pendingSeek != null) { setTime(pendingSeek); pendingSeek = null; }
+    if (!pcm && pendingSeek != null) { setTime(pendingSeek); pendingSeek = null; }
     a.muted = false;
     emit();
   }));
   a.addEventListener("error", mine(() => {
-    if (!url) return;
+    if (!pcm && !full) return;
     report(`The audio stopped working (${a.error?.message || `code ${a.error?.code}`}). Tap play again.`);
-    rebuild();
+    onClip = false;
+    if (!pcm) rebuild();
   }));
   return a;
 }
 
-/** A new element for the same recording, keeping the playhead and speed. */
-function rebuild() {
-  const t = loaded() ? el.currentTime : pendingSeek ?? 0;
-  const rate = el.playbackRate;
-  try { el.pause(); el.removeAttribute("src"); el.load(); } catch { /* the old element is dropped anyway */ }
+/** A fresh element (the old one is stopped and released). */
+function fresh() {
+  const old = el;
   el = make();
-  el.playbackRate = rate;
-  if (url) el.src = url;
-  pendingSeek = t > 0 ? t : null;
-  stopAt = loopFrom = null;
+  try { old.pause(); old.removeAttribute("src"); old.load(); } catch { /* being dropped */ }
   notify();
+}
+
+function rebuild() { // other formats: same recording, same place
+  const t = now();
+  fresh();
+  if (full) el.src = full;
+  pendingSeek = t > 0 ? t : null;
+  stopAt = null;
 }
 
 function notify() { stateSubs.forEach((f) => f()); }
 function report(m: string) { errorSubs.forEach((f) => f(m)); }
-
-/** HAVE_METADATA: the length is known and seeks work. */
 function loaded() { return el.readyState >= 1; }
+function len() { return pcm ? length : el.duration || Infinity; }
+const clamp = (t: number) => Math.max(0, Math.min(len(), t));
 
-function now() { return loaded() ? el.currentTime : pendingSeek ?? el.currentTime; }
+function now() {
+  if (pcm) return onClip ? Math.min(clipEnd, offset + (el.currentTime || 0)) : position;
+  return loaded() ? el.currentTime : pendingSeek ?? el.currentTime;
+}
 
 function emit() {
   const t = now();
@@ -79,9 +108,9 @@ function setTime(t: number) {
   try { el.currentTime = Math.max(0, t); } catch { /* not seekable yet */ }
 }
 
-/** Stop or loop at the end of the range. Runs per frame, and on timeupdate when frames are throttled. */
+/** Other formats: stop or loop at the end of the range. */
 function checkStop() {
-  if (el.paused || stopAt == null || !loaded() || el.muted || el.currentTime < stopAt) return;
+  if (pcm || el.paused || stopAt == null || !loaded() || el.muted || el.currentTime < stopAt) return;
   if (loopFrom != null) setTime(loopFrom);
   else {
     el.pause();
@@ -95,28 +124,53 @@ function frame() {
   raf = el.paused ? 0 : requestAnimationFrame(frame);
 }
 
-/** Play from `from` (or from where it is). Called inside the tap, which iPhones require. */
-function start(from?: number) {
-  if (from != null) {
-    if (loaded()) setTime(from);
-    else {
-      pendingSeek = from;
-      el.muted = true; // plays from 0:00 silently until the jump to `from`
-    }
-  }
-  if (!loaded() && url && (el.networkState === HTMLMediaElement.NETWORK_EMPTY || el.error)) el.load();
-  return el.play().catch((e: DOMException) => {
-    el.muted = false;
-    if (e?.name === "AbortError") return; // replaced by a newer play or pause
+function played(p: Promise<void>) {
+  const a = el;
+  return p.catch((e: DOMException) => {
+    // A play cut short by a newer tap (a new clip, a pause) must not touch the clip now playing.
+    if (a !== el || e?.name === "AbortError") return;
+    a.muted = false;
+    onClip = false;
     report(`Could not play the audio (${e?.name || "error"}${e?.message ? `: ${e.message}` : ""}). Tap play again.`);
-    rebuild();
+    if (!pcm) rebuild();
   });
 }
 
-// Back from the background: rebuild an element the system broke while the app was away.
+/**
+ * Cut [from, to) into a clip and play it. A tap gets a fresh element; a clip that follows on from
+ * the last one (loop, playing on) reuses it, because iPhones only let an element they have seen
+ * started by a tap play again without one.
+ */
+function playClip(from: number, to: number, reuse = false) {
+  const c = wavClip(pcm!, clamp(from), clamp(Math.max(to, from + 0.05)));
+  const url = URL.createObjectURL(c.blob);
+  if (!reuse) fresh();
+  const old = clipUrl;
+  clipUrl = url;
+  offset = c.start;
+  clipEnd = c.end;
+  onClip = true;
+  el.src = url;
+  if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+  emit();
+  return played(el.play());
+}
+
+function onEnded() {
+  if (!pcm) return;
+  if (mode === "range" && loopFrom != null) return void playClip(loopFrom, rangeTo, true);
+  if (mode === "on" && clipEnd < length - 0.05) return void playClip(clipEnd, Math.min(length, clipEnd + CHUNK), true);
+  position = clipEnd;
+  onClip = false;
+  mode = null;
+  emit();
+  notify();
+}
+
+// Other formats: rebuild an element the system broke while the app was in the background.
 if (hasAudio) {
   const check = () => {
-    if (document.visibilityState !== "visible" || !url) return;
+    if (document.visibilityState !== "visible" || pcm || !full) return;
     if (el.error || el.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) rebuild();
   };
   document.addEventListener("visibilitychange", check);
@@ -127,47 +181,83 @@ export const player = {
   get el() { return el; },
   get time() { return now(); },
   get playing() { return !el.paused; },
-  /** Load a recording on a fresh element, with the playhead at `at`. */
-  load(src: string, at = 0) {
-    url = src;
-    const rate = Number(localStorage.getItem("aimscribe:rate") || 1);
-    try { el.pause(); el.removeAttribute("src"); el.load(); } catch { /* ignore */ }
-    el = make();
-    el.playbackRate = rate;
-    el.src = src;
-    stopAt = loopFrom = null;
-    pendingSeek = at > 0 ? at : null;
-    notify();
+  /** Load a recording with the playhead at `at`. WAV: pass its sound data (pcm) so plays are clips. */
+  load(src: string, at = 0, data: Pcm | null = null) {
+    if (clipUrl) URL.revokeObjectURL(clipUrl);
+    clipUrl = "";
+    pcm = data;
+    full = data ? "" : src;
+    length = data ? Math.floor(data.info.dataLength / (data.info.channels * data.info.bits / 8)) / data.info.sampleRate : 0;
+    fresh();
+    onClip = false;
+    mode = null;
+    loopFrom = stopAt = null;
+    position = at > 0 ? at : 0;
+    pendingSeek = !data && at > 0 ? at : null;
+    if (!data && src) el.src = src;
     emit();
   },
   unload() {
-    url = "";
-    pendingSeek = stopAt = loopFrom = null;
     el.pause();
-    el.removeAttribute("src");
-    el.load();
+    if (clipUrl) URL.revokeObjectURL(clipUrl);
+    clipUrl = full = "";
+    pcm = null;
+    onClip = false;
+    position = 0;
+    pendingSeek = stopAt = loopFrom = null;
+    fresh();
   },
-  /** Play [from, to) and stop; with loop, start again at `loopStart`. */
+  /** Play [from, to) and stop; with loop, start again at `loopStart`. Called inside the tap. */
   playRange(from: number, to: number, loop = false, loopStart = from) {
-    stopAt = to;
     loopFrom = loop ? loopStart : null;
-    return start(from);
+    if (pcm) {
+      mode = "range";
+      rangeTo = to;
+      return playClip(from, to);
+    }
+    stopAt = to;
+    if (loaded()) setTime(from);
+    else { pendingSeek = from; el.muted = true; } // plays silently from 0:00 until the jump
+    return played(el.play());
   },
+  /** Play on from the playhead. */
   playOn() {
-    stopAt = loopFrom = null;
-    return start(pendingSeek ?? undefined);
+    loopFrom = null;
+    if (pcm) {
+      mode = "on";
+      const from = now() >= length - 0.05 ? 0 : now();
+      return playClip(from, Math.min(length, from + CHUNK));
+    }
+    stopAt = null;
+    return played(el.play());
   },
   pause() { el.pause(); },
+  /** Move the playhead. While playing, carry on from the new place. */
   seek(t: number) {
+    t = clamp(t);
+    if (pcm) {
+      if (onClip && !el.paused) {
+        mode = "on";
+        loopFrom = null;
+        return void playClip(t, Math.min(length, t + CHUNK));
+      }
+      position = t;
+      onClip = false;
+      return emit();
+    }
     stopAt = null;
     if (loaded()) setTime(t);
-    else pendingSeek = Math.max(0, t);
+    else pendingSeek = t;
     emit();
   },
   seekBy(d: number) { this.seek(now() + d); },
-  setLoop(on: boolean, start: number) { loopFrom = on && stopAt != null ? start : null; },
-  get stopAt() { return stopAt; },
+  setLoop(on: boolean, start: number) {
+    if (pcm) loopFrom = on && mode === "range" ? start : null;
+    else loopFrom = on && stopAt != null ? start : null;
+  },
+  get stopAt() { return pcm ? (mode === "range" ? rangeTo : null) : stopAt; },
   setRate(r: number) {
+    rate = r;
     el.playbackRate = r;
     localStorage.setItem("aimscribe:rate", String(r));
   },
@@ -185,7 +275,7 @@ export const player = {
 const subscribeState = (f: () => void) => { stateSubs.add(f); return () => { stateSubs.delete(f); }; };
 
 export const usePlaying = () => useSyncExternalStore(subscribeState, () => !el.paused);
-export const useRate = () => useSyncExternalStore(subscribeState, () => el.playbackRate);
+export const useRate = () => useSyncExternalStore(subscribeState, () => rate);
 
 /** Current time for text displays, at most `fps` updates a second. */
 export function useTime(fps = 12) {
@@ -202,3 +292,4 @@ export function useTime(fps = 12) {
   }, [fps]);
   return t;
 }
+

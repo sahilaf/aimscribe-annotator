@@ -116,12 +116,16 @@ export async function decodedPeaks(buf, perSec = 100) {
   return { peaks, perSec: ab.sampleRate / step, duration: ab.duration };
 }
 
-/** ArrayBuffer -> {url (blob: for <audio>), peaks?}. The buffer is not kept: audio stays in memory only. */
+/**
+ * ArrayBuffer -> { url, peaks, wav, pcm, duration }.
+ * WAV: the sound data is kept (pcm) and every play is a short clip cut from it (wavClip), because
+ * iPhones cannot reliably seek inside audio held in memory. Other formats: one blob URL to seek in.
+ */
 export async function prepareAudio(buf, mimeType) {
-  const blob = new Blob([buf], { type: mimeType || "audio/wav" });
-  const url = URL.createObjectURL(blob);
-  let peaks = null;
   const info = parseWav(buf);
+  // Make the blob before decoding: decodeAudioData takes the buffer away.
+  const url = info ? "" : URL.createObjectURL(new Blob([buf], { type: mimeType || "audio/wav" }));
+  let peaks = null;
   try {
     peaks = info ? wavPeaks(buf, info) : await decodedPeaks(buf);
   } catch (e) {
@@ -133,7 +137,30 @@ export async function prepareAudio(buf, mimeType) {
     const ref = sorted[Math.floor(sorted.length * 0.995)] || 1;
     for (let i = 0; i < peaks.peaks.length; i++) peaks.peaks[i] = Math.min(1, peaks.peaks[i] / ref);
   }
-  return { url, peaks, wav: info };
+  const block = info ? info.channels * (info.bits / 8) : 0;
+  const duration = info ? Math.floor(info.dataLength / block) / info.sampleRate : 0;
+  return { url, peaks, wav: info, pcm: info ? { buf, info } : null, duration };
+}
+
+/**
+ * A small WAV file holding [from, to) of the recording, as a Blob, with the exact times it covers
+ * (rounded to whole samples). Playing it needs no seeking.
+ */
+export function wavClip(pcm, from, to) {
+  const { buf, info } = pcm;
+  const block = info.channels * (info.bits / 8);
+  const frames = Math.floor(info.dataLength / block);
+  const a = Math.max(0, Math.min(frames, Math.floor(from * info.sampleRate)));
+  const b = Math.max(a + 1, Math.min(frames, Math.ceil(to * info.sampleRate)));
+  const bytes = (b - a) * block;
+  const h = new DataView(new ArrayBuffer(44));
+  const str = (o, t) => { for (let i = 0; i < 4; i++) h.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); h.setUint32(4, 36 + bytes, true); str(8, "WAVE"); str(12, "fmt ");
+  h.setUint32(16, 16, true); h.setUint16(20, info.format === 3 ? 3 : 1, true); h.setUint16(22, info.channels, true);
+  h.setUint32(24, info.sampleRate, true); h.setUint32(28, info.sampleRate * block, true);
+  h.setUint16(32, block, true); h.setUint16(34, info.bits, true); str(36, "data"); h.setUint32(40, bytes, true);
+  const blob = new Blob([h.buffer, new Uint8Array(buf, info.dataOffset + a * block, bytes)], { type: "audio/wav" });
+  return { blob, start: a / info.sampleRate, end: b / info.sampleRate };
 }
 
 /** A synthetic speech-like WAV for the demo: voiced bursts per segment, pitch by speaker. */

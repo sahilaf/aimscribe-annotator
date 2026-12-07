@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { buildProject, annotatorTag, FOLDER, itemStatus, forTask, myTasks, newerDraft } from "../src/lib/project.js";
 import { parseTranscript, newDoc, checkDoc, docToSRT, docToRTTM, renderMarked, stripMarks, docProperties, speakerList } from "../src/lib/formats.js";
-import { parseWav, wavPeaks, synthWav } from "../src/lib/audio.js";
+import { parseWav, wavPeaks, synthWav, wavClip } from "../src/lib/audio.js";
 
 let n = 0;
 const test = (name, fn) => { fn(); n++; console.log("ok", name); };
@@ -197,5 +197,22 @@ test("WAV header and peaks", () => {
   assert.equal(p.duration, 2);
   assert.ok(Math.max(...p.peaks.slice(50, 100)) > p.peaks[10] * 5, "speech louder than room noise");
 });
+
+// Clips: every play on a phone is a small WAV cut from the recording (editor/player.ts).
+{
+  const buf = synthWav([{ start: 0.5, end: 1.5, speaker: "S1" }], 3);
+  const info = parseWav(buf);
+  const c = wavClip({ buf, info }, 0.5, 1.0);
+  const clip = await c.blob.arrayBuffer();
+  const ci = parseWav(clip);
+  assert.deepEqual([ci.sampleRate, ci.channels, ci.bits, ci.format, ci.dataOffset], [16000, 1, 16, 1, 44], "clip header");
+  assert.equal(ci.dataLength, 8000 * 2, "0.5 s at 16 kHz, 16-bit");
+  assert.deepEqual([c.start, c.end], [0.5, 1.0], "exact times");
+  const orig = new Int16Array(buf, info.dataOffset + 8000 * 2, 8000), got = new Int16Array(clip, 44, 8000);
+  assert.ok(orig.every((x, i) => x === got[i]), "same samples as the recording");
+  assert.equal(wavClip({ buf, info }, 2.9, 9).end, 3, "clipped to the end of the recording");
+  n++;
+  console.log("ok WAV clips: valid header, exact samples, clamped to the recording");
+}
 
 console.log(`\n${n} tests passed`);
