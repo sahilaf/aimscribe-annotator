@@ -196,7 +196,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const idx = await getIndex(c.d, c.state.folders);
     const set = idx.sets.get(sm[1]) || fail(404, "not_found", "No such set");
     const b = await body<{ task?: Task }>(req, 1e4).catch(() => ({} as { task?: Task }));
-    const task: Task = b.task === "diarization" ? "diarization" : "transcript";
+    const task: Task = forSet(set, b.task === "diarization" ? "diarization" : "transcript");
     if (!set.items.some((it: any) => can(c, it.key, task).annotate)) fail(403, "forbidden", "No files assigned in this set");
     const ids: string[] = task === "diarization" ? (set.diarFolderIds ||= []) : set.outputFolderIds;
     if (ids.length) return json({ id: ids[0] });
@@ -260,15 +260,22 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
 
     if (p === "/api/admin/folders" && m === "POST") {
-      const b = await body<{ add?: string; remove?: string }>(req, 1e4);
+      const b = await body<{ add?: string; remove?: string; task?: string | null; id?: string }>(req, 1e4);
+      const task = b.task === "transcript" || b.task === "diarization" ? b.task : null;
       if (b.add) {
         const id = folderIdFrom(b.add) || fail(400, "bad_link", "That does not look like a Google Drive folder link");
         let f: Entry = await c.d.meta(id).catch(() => fail(404, "not_found", "Folder not found in your Drive"));
         if (f.shortcutDetails?.targetMimeType === FOLDER) f = await c.d.meta(f.shortcutDetails.targetId);
         if (f.mimeType !== FOLDER) fail(400, "not_folder", `"${f.name}" is a file, not a folder`);
-        await updateState(c.d, env, (st) => { if (!st.folders.some((x) => x.id === f.id)) st.folders.push({ id: f.id, name: f.name, driveId: f.driveId || null }); });
+        await updateState(c.d, env, (st) => { if (!st.folders.some((x) => x.id === f.id)) st.folders.push({ id: f.id, name: f.name, driveId: f.driveId || null, task }); });
       }
       if (b.remove) await updateState(c.d, env, (st) => { st.folders = st.folders.filter((x) => x.id !== b.remove); });
+      if (b.id && !b.add && !b.remove) {
+        await updateState(c.d, env, (st) => {
+          const f = st.folders.find((x) => x.id === b.id) || fail(404, "not_found", "No such folder");
+          f.task = task;
+        });
+      }
       invalidateIndex();
       return json({ ok: true });
     }
@@ -298,6 +305,11 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       if (!Array.isArray(b.keys) || !b.keys.length) fail(400, "no_files", "Choose files first");
       if (!["annotate", "review", "diarize", "diar_review"].includes(b.kind)) fail(400, "bad_kind", "Choose annotate or review");
       const reviewKind = b.kind === "review" || b.kind === "diar_review";
+      if (b.action === "add") {
+        const idx = await getIndex(c.d, c.state.folders);
+        const kindTask: Task = b.kind === "diarize" || b.kind === "diar_review" ? "diarization" : "transcript";
+        for (const k of b.keys) { const it = idx.items.get(k); if (it) forSet(idx.sets.get(it.setId), kindTask); }
+      }
       await updateState(c.d, env, (st) => {
         if (b.action === "add") {
           if (!email.includes("@")) fail(400, "bad_email", "Choose a person");
@@ -343,7 +355,7 @@ async function fileAccess(c: Ctx, idx: Indexed, fileId: string) {
     const a = can(c, f.item.key, (f.output.task || "transcript") as Task);
     const own = (f.output.annotator || "").toLowerCase() === c.me;
     if (!(a.review || (own && a.annotate))) fail(403, "forbidden", "This annotation belongs to someone else");
-  } else if (!anyAccess(access(c, f.item.key))) fail(403, "forbidden", "This file is not assigned to you");
+  } else if (!(f.items || [f.item]).some((it: any) => anyAccess(access(c, it.key)))) fail(403, "forbidden", "This file is not assigned to you");
   return f;
 }
 
@@ -351,14 +363,21 @@ async function fileAccess(c: Ctx, idx: Indexed, fileId: string) {
 async function outputSet(c: Ctx, idx: Indexed, folderId: string): Promise<{ set: any; task: Task }> {
   const taskOf = (set: any): Task => ((set.diarFolderIds || []).includes(folderId) ? "diarization" : "transcript");
   const known = idx.outputFolders.get(folderId);
-  if (known) return { set: known, task: taskOf(known) };
+  if (known) return { set: known, task: forSet(known, taskOf(known)) };
   const meta = await c.d.meta(folderId).catch(() => null);
   const task = meta ? (taskOfDir(meta.name) as Task | null) : null;
   const set = task ? idx.sets.get(meta!.parents?.[0] || meta!.parent || "") : null;
   if (!set || !task) return fail(403, "forbidden", "Not a corrected/ or diarization/ folder of the project");
   if (task === "diarization") { set.diarFolderIds ||= []; if (!set.diarFolderIds.includes(folderId)) set.diarFolderIds.push(folderId); }
   idx.outputFolders.set(folderId, set);
-  return { set, task };
+  return { set, task: forSet(set, task) };
+}
+
+const TASK_NAME: Record<Task, string> = { transcript: "transcription", diarization: "diarization" };
+/** A set kept for one task (Settings → set folders) takes no work of the other. */
+function forSet(set: any, task: Task): Task {
+  if (set.only && set.only !== task) fail(403, "wrong_task", `${set.name.split("/").pop()} is for ${TASK_NAME[set.only as Task]} only`);
+  return task;
 }
 
 /** For "<ID>__<name>.json": the item, if this person may annotate it in this task and the name is theirs. */

@@ -93,6 +93,13 @@ assigned for **Annotate / Review** (transcription, saved to `corrected/`) and, i
 work sees only diarization; someone with both switches between them at the top of the file list.
 The admin dashboard has the same switch on Overview and Tasks.
 
+A set folder can be kept for one task (Settings → Set folders → *Transcription only* / *Diarization
+only*); it is then listed only under that task, and the app refuses work of the other task in it.
+That is how diarization has its own pool: `diarization_set` (Diarization only) holds shortcuts to
+every recording of the transcription sets (Transcription only), so diarization work never lands
+next to the transcripts. A recording reached through a shortcut is the same file, so its audio is
+served to whoever is assigned it in either set.
+
 `PRIVATE_*` files are never listed or served, even to admins. Audio is streamed into the browser's
 memory and never saved on the device; unsaved edits are kept on the device until they reach Drive.
 
@@ -105,8 +112,16 @@ test_set/                     a set folder you add in Settings
   drafts_scribe/G01.json|srt  machine draft
   corrected/G01__rahim.json   one transcript per annotator, written by the app
   diarization/G01__karim.json one diarization per annotator, written by the app (separate assignments)
-aimscribe-annotator-state.json   in My Drive: people, roles, assignments, set folders
+diarization_set/              Diarization only: all recordings of aimslab_check, dev_set, test_set, train_set
+  audio16k/G01.wav            Drive shortcuts to the recordings (no second copy)
+  annotation/G01.json         copies of the drafts diarization starts from
+  diar/G01.json               machine (pyannote) diarization, for reference; not read by the app
+  diarization/G01__karim.json everyone's diarization work
+aimscribe-annotator-state.json   in My Drive: people, roles, assignments, set folders (and which task each is for)
 ```
+
+`diarization_set` is built (and topped up after new recordings arrive: it only adds what is
+missing) by the Colab cell "Build work/diarization_set", whose text is also in `work/diarization_set/README.txt`.
 
 Drafts it reads: the pre-clean JSON, the Scribe draft JSON, SRT and VTT (`[S1] [overlap] text`),
 the scripts' timed TXT, and plain untimed text. An annotation file:

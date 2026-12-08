@@ -7,6 +7,8 @@
 //   {set}/drafts_scribe/G01.json|srt   machine draft
 //   {set}/corrected/G01__rahim.json    one transcript per annotator, written by this app
 //   {set}/diarization/G01__rahim.json  one diarization (who spoke when) per annotator, written by this app
+// A set folder can be kept for one task (root.task): e.g. diarization_set, which holds shortcuts to every
+// recording of the transcription sets, is listed only under Diarization and they only under Transcription.
 import { naturalCompare } from "./util.js";
 
 export const FOLDER = "application/vnd.google-apps.folder";
@@ -17,6 +19,7 @@ export const OUTPUT_DIR = "corrected";
 export const DIAR_DIR = "diarization";
 export const TASKS = ["transcript", "diarization"];
 export const TASK_DIR = { transcript: OUTPUT_DIR, diarization: DIAR_DIR };
+export const isTask = (t) => TASKS.includes(t);
 export const taskOfDir = (name) => (String(name).toLowerCase() === DIAR_DIR ? "diarization" : String(name).toLowerCase() === OUTPUT_DIR ? "transcript" : null);
 // Assignment kinds in the app's state file, by task: [annotate, review]
 export const TASK_KINDS = { transcript: ["annotate", "review"], diarization: ["diarize", "diar_review"] };
@@ -57,11 +60,11 @@ export function isAudio(e) {
 /**
  * entries: [{id, name, mimeType, parent, size, modifiedTime, properties, lastModifyingUser}]
  *          folders included; shortcuts already resolved by the store (target id, shortcut name).
- * roots:   [{id, name}]
- * returns  {sets: [{id, name, outputFolderIds, items}], count}
+ * roots:   [{id, name, task?}]  task: the one task this folder is for ("transcript" | "diarization"), or none for both
+ * returns  {sets: [{id, name, only, outputFolderIds, items}], count}   only: the root's task, or null
  */
 export function buildProject(entries, roots) {
-  const folders = new Map(roots.map((r) => [r.id, { id: r.id, name: r.name, parent: null, root: true }]));
+  const folders = new Map(roots.map((r) => [r.id, { id: r.id, name: r.name, parent: null, root: true, task: isTask(r.task) ? r.task : null }]));
   for (const e of entries) {
     if (e.mimeType === FOLDER && !folders.has(e.id)) folders.set(e.id, { id: e.id, name: e.name, parent: e.parent });
   }
@@ -70,6 +73,10 @@ export function buildProject(entries, roots) {
     const parts = [];
     for (let f = folders.get(id), guard = 0; f && guard < 20; f = folders.get(f.parent), guard++) parts.unshift(f.name);
     return parts.join("/");
+  };
+  const rootTask = (id) => {
+    for (let f = folders.get(id), guard = 0; f && guard < 20; f = folders.get(f.parent), guard++) if (f.root) return f.task;
+    return null;
   };
 
   // 1. Audio decides where the sets are.
@@ -83,7 +90,7 @@ export function buildProject(entries, roots) {
     if (e.mimeType === FOLDER || isPrivate(e.name) || !isAudio(e)) continue;
     if (taskOfDir(fname(e.parent))) continue;
     const sid = setFor(e.parent);
-    if (!sets.has(sid)) sets.set(sid, { id: sid, name: pathOf(sid), outputFolderIds: [], diarFolderIds: [], items: new Map() });
+    if (!sets.has(sid)) sets.set(sid, { id: sid, name: pathOf(sid), only: rootTask(sid), outputFolderIds: [], diarFolderIds: [], items: new Map() });
     const [base] = splitName(e.name);
     const items = sets.get(sid).items;
     if (items.has(base)) continue; // G01.wav and G01.m4a: keep the first
@@ -187,7 +194,7 @@ export function forTask(project, task = "transcript", onlyMine = false) {
   if (!project) return project;
   const diar = task === "diarization";
   const [ka, kr] = TASK_KINDS[task];
-  const sets = project.sets.map((s) => {
+  const sets = project.sets.filter((s) => !s.only || s.only === task).map((s) => {
     const items = s.items.map((it) => {
       const acc = it.access;
       const access = acc ? { annotate: diar ? !!acc.diarize : !!acc.annotate, review: diar ? !!acc.diarReview : !!acc.review } : undefined;
@@ -206,9 +213,10 @@ export function myTasks(project) {
   const has = { transcript: false, diarization: false };
   for (const s of project?.sets || []) for (const it of s.items) {
     const a = it.access;
-    if (!a) { has.transcript = has.diarization = true; continue; }
-    if (a.annotate || a.review) has.transcript = true;
-    if (a.diarize || a.diarReview) has.diarization = true;
+    const t = !s.only || s.only === "transcript", d = !s.only || s.only === "diarization";
+    if (!a) { has.transcript ||= t; has.diarization ||= d; continue; }
+    if (t && (a.annotate || a.review)) has.transcript = true;
+    if (d && (a.diarize || a.diarReview)) has.diarization = true;
   }
   return TASKS.filter((t) => has[t]);
 }

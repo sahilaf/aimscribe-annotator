@@ -11,7 +11,8 @@ export type Status = "pending" | "active" | "blocked";
 export interface User { name: string; picture?: string; role: Role; status: Status; joined: string }
 // annotate/review: transcription (corrected/); diarize/diar_review: who-spoke-when (diarization/)
 export interface Assignment { email: string; kind: "annotate" | "review" | "diarize" | "diar_review"; at: string; by: string }
-export interface Root { id: string; name: string; driveId?: string | null }
+// task: the one task a folder is for (e.g. diarization_set: Diarization only); none = both tasks
+export interface Root { id: string; name: string; driveId?: string | null; task?: "transcript" | "diarization" | null }
 export interface State {
   version: 1;
   updated: string;
@@ -56,7 +57,9 @@ export async function updateState(drive: Drive, env: Env, change: (s: State) => 
 export interface Indexed {
   project: { sets: any[]; count: number };
   items: Map<string, any>; // key -> item
-  files: Map<string, { item: any; kind: "audio" | "source" | "output"; output?: any }>;
+  // file id -> its item. A recording or draft can sit in two sets through a Drive shortcut (the
+  // diarization set points at the transcription sets' audio): `items` then lists every item it is in.
+  files: Map<string, { item: any; items?: any[]; kind: "audio" | "source" | "output"; output?: any }>;
   outputFolders: Map<string, any>; // corrected/ folder id -> set
   sets: Map<string, any>;
   at: number;
@@ -69,7 +72,7 @@ export function invalidateIndex() { index = null; }
 
 /** Walk the set folders (one request per level) and match audio, drafts and outputs. */
 export async function getIndex(drive: Drive, roots: Root[], fresh = false): Promise<Indexed> {
-  const rootsKey = roots.map((r) => r.id).join(",");
+  const rootsKey = roots.map((r) => `${r.id}:${r.task || ""}`).join(",");
   if (!fresh && index && index.rootsKey === rootsKey && Date.now() - index.at < INDEX_TTL) return index;
   const entries: Entry[] = [];
   const seen = new Set(roots.map((r) => r.id));
@@ -79,7 +82,7 @@ export async function getIndex(drive: Drive, roots: Root[], fresh = false): Prom
       const kids = await drive.children(level, root.driveId);
       const next: string[] = [];
       for (let f of kids) {
-        if (f.mimeType === SHORTCUT && f.shortcutDetails) f = { ...f, id: f.shortcutDetails.targetId, mimeType: f.shortcutDetails.targetMimeType, size: undefined };
+        if (f.mimeType === SHORTCUT && f.shortcutDetails) f = { ...f, id: f.shortcutDetails.targetId, mimeType: f.shortcutDetails.targetMimeType, size: undefined, viaShortcut: true };
         if (isPrivate(f.name)) continue;
         if (f.mimeType === FOLDER) {
           const n = f.name.toLowerCase();
@@ -92,17 +95,25 @@ export async function getIndex(drive: Drive, roots: Root[], fresh = false): Prom
       level = next;
     }
   }
+  // a shortcut has no size of its own: take the recording's, when its folder is in the project too
+  // (the dashboard estimates hours of audio from it)
+  const sizes = new Map(entries.filter((e) => !e.viaShortcut && e.size).map((e) => [e.id, e.size]));
+  for (const e of entries) if (e.viaShortcut && sizes.has(e.id)) e.size = sizes.get(e.id);
   const project = buildProject(entries, roots);
   // who last saved each output (all saves go through the owner's account, so the app records the person)
   const byId = new Map(entries.map((e) => [e.id, e]));
   const idx: Indexed = { project, items: new Map(), files: new Map(), outputFolders: new Map(), sets: new Map(), at: Date.now(), rootsKey };
+  const share = (id: string, item: any, kind: "audio" | "source") => {
+    const f = idx.files.get(id);
+    if (f && f.kind === kind) { if (!f.items) f.items = [f.item]; f.items.push(item); } else idx.files.set(id, { item, kind });
+  };
   for (const set of project.sets) {
     idx.sets.set(set.id, set);
     for (const f of [...set.outputFolderIds, ...set.diarFolderIds]) idx.outputFolders.set(f, set);
     for (const it of set.items) {
       idx.items.set(it.key, it);
-      idx.files.set(it.audio.fileId, { item: it, kind: "audio" });
-      for (const s of it.sources) idx.files.set(s.fileId, { item: it, kind: "source" });
+      share(it.audio.fileId, it, "audio");
+      for (const s of it.sources) share(s.fileId, it, "source");
       for (const o of [...it.outputs, ...it.diarOutputs]) {
         o.lastBy = byId.get(o.fileId)?.properties?.lastby || "";
         idx.files.set(o.fileId, { item: it, kind: "output", output: o });

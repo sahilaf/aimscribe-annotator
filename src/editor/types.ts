@@ -81,13 +81,13 @@ export interface Item {
   assigned?: { email: string; kind: "annotate" | "review"; at: string; by: string }[];
 }
 
-export interface DataSet { id: string; name: string; outputFolderIds: string[]; diarFolderIds?: string[]; task?: Task; items: Item[] }
+export interface DataSet { id: string; name: string; only?: Task | null; outputFolderIds: string[]; diarFolderIds?: string[]; task?: Task; items: Item[] }
 export interface Project { sets: DataSet[]; count: number; task?: Task }
 
 export interface Peaks { peaks: Float32Array; perSec: number; duration: number }
 
 export interface User { email: string; name: string; photo?: string }
-export interface Root { id: string; name: string; driveId?: string | null; unresolved?: boolean }
+export interface Root { id: string; name: string; driveId?: string | null; unresolved?: boolean; task?: Task | null }
 
 export interface Store {
   kind: "drive" | "demo" | "api";

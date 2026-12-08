@@ -59,6 +59,29 @@ test("diarization/ outputs are kept apart from corrected/ and shown per task", (
   assert.equal(itemStatus(d.sets[0].items[0]), "in_progress");
 });
 
+test("a folder kept for one task: diarization_set only under Diarization, the sets only under Transcription", () => {
+  const F = (id, name, parent) => ({ id, name, mimeType: FOLDER, parent });
+  const f = (id, name, parent, extra = {}) => ({ id, name, mimeType: "x", parent, ...extra });
+  const roots = [{ id: "ts", name: "test_set", task: "transcript" }, { id: "ds", name: "diarization_set", task: "diarization" }, { id: "old", name: "old_set" }];
+  // diarization_set/audio16k/G01.wav is a shortcut: the store hands it over with the target's id ("1")
+  const p = buildProject([
+    F("ta", "audio16k", "ts"), f("1", "G01.wav", "ta"), F("tc", "corrected", "ts"),
+    F("da", "audio16k", "ds"), f("1", "G01.wav", "da"), F("dd", "diarization", "ds"),
+    f("9", "G01__karim.json", "dd", { properties: { app: "aimscribe-annotator", audio: "G01", annotator: "karim@x", task: "diarization" } }),
+    F("oa", "audio16k", "old"), f("5", "D01.wav", "oa"),
+  ], roots);
+  const only = Object.fromEntries(p.sets.map((s) => [s.name, s.only]));
+  assert.deepEqual(only, { diarization_set: "diarization", old_set: null, test_set: "transcript" });
+  assert.deepEqual(forTask(p, "diarization").sets.map((s) => s.name), ["diarization_set", "old_set"]);
+  assert.deepEqual(forTask(p, "transcript").sets.map((s) => s.name), ["old_set", "test_set"]);
+  assert.equal(forTask(p, "diarization").sets[0].items[0].outputs[0].annotator, "karim@x");
+  // a leftover diarize assignment on a transcription-only set does not show the Diarization tab
+  const ts = p.sets.find((s) => s.name === "test_set");
+  ts.items[0].access = { annotate: false, review: false, diarize: true, diarReview: false };
+  for (const s of p.sets) if (s !== ts) for (const it of s.items) it.access = { annotate: false, review: false, diarize: false, diarReview: false };
+  assert.deepEqual(myTasks(p), []);
+});
+
 test("diarization doc: hint text without marks, task field, own checks, RTTM", () => {
   const doc = newDoc({ audio, sourceLabel: "x", user, task: "diarization", segments: [
     { start: 0, end: 2, speaker: "S1", text: 'আমার <font color="#ff4d4d">জ্বর</font>' },

@@ -6,6 +6,7 @@ import { DEMO_DATA } from "../src/lib/demo.js";
 import { synthWav } from "../src/lib/audio.js";
 
 const FOLDER = "application/vnd.google-apps.folder";
+const SHORTCUT = "application/vnd.google-apps.shortcut";
 interface Node { entry: Entry; text?: string; audio?: { segs: unknown[]; dur: number }; bytes?: ArrayBuffer }
 
 const files = new Map<string, Node>();
@@ -46,9 +47,28 @@ function seed() {
       }
     }
   }
+  // diarization_set, as on the real Drive: shortcuts to every recording above, copies of their drafts,
+  // and its own diarization/ output folder (created on first save)
+  const ds = "demo-diarization_set";
+  add(ds, "diarization_set", "root", {}, FOLDER);
+  const sub: Record<string, string> = {};
+  for (const n of [...files.values()]) {
+    const e = n.entry, dir = files.get(e.parent!)?.entry.name;
+    if (e.mimeType === FOLDER || !["audio16k", "annotation", "drafts_scribe"].includes(dir!)) continue;
+    const to = (sub[dir!] ||= `${ds}-${dir}`);
+    if (!files.has(to)) add(to, dir!, ds, {}, FOLDER);
+    if (dir === "audio16k") {
+      add(`${ds}-s-${e.id}`, e.name, to, {}, SHORTCUT);
+      files.get(`${ds}-s-${e.id}`)!.entry.shortcutDetails = { targetId: e.id, targetMimeType: e.mimeType };
+    } else add(`${ds}-c-${e.id}`, e.name, to, { text: n.text });
+  }
 }
 
-export const DEMO_FOLDERS = [{ id: "demo-test_set", name: "test_set" }, { id: "demo-train_set", name: "train_set" }];
+export const DEMO_FOLDERS = [
+  { id: "demo-test_set", name: "test_set", task: "transcript" as const },
+  { id: "demo-train_set", name: "train_set", task: "transcript" as const },
+  { id: "demo-diarization_set", name: "diarization_set", task: "diarization" as const },
+];
 
 export class FakeDrive implements Drive {
   constructor() { seed(); }

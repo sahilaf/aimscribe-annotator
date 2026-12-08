@@ -14,6 +14,7 @@ export interface Entry {
   properties?: Record<string, string>;
   lastModifyingUser?: { displayName?: string; emailAddress?: string };
   shortcutDetails?: { targetId: string; targetMimeType: string };
+  viaShortcut?: boolean; // set by the index: this entry is a shortcut, already resolved to its target
   driveId?: string;
   trashed?: boolean;
 }

@@ -144,7 +144,7 @@ export class ApiStore implements Store {
 
   // ---------------------------------------------------------------- admin
   overview(fresh = false) { return this.get<Overview>(`/api/admin/overview${fresh ? "?fresh=1" : ""}`); }
-  folder(change: { add?: string; remove?: string }) { return this.send("/api/admin/folders", change); }
+  folder(change: { add?: string; remove?: string; id?: string; task?: "transcript" | "diarization" | null }) { return this.send("/api/admin/folders", change); }
   person(change: { email: string; name?: string; role?: string; status?: string; remove?: boolean }) { return this.send("/api/admin/users", change); }
   assign(change: { keys: string[]; email: string; kind: "annotate" | "review" | "diarize" | "diar_review"; action: "add" | "remove" }) { return this.send("/api/admin/assign", change); }
 }
