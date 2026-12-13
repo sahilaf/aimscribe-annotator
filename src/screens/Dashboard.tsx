@@ -12,9 +12,10 @@ import { OverviewTab } from "@/admin/OverviewTab";
 import { TasksTab } from "@/admin/TasksTab";
 import { PeopleTab } from "@/admin/PeopleTab";
 import { SettingsTab } from "@/admin/SettingsTab";
+import { MailTab } from "@/admin/MailTab";
 import { cn } from "@/lib/utils";
 
-export type Tab = "overview" | "tasks" | "people" | "settings";
+export type Tab = "overview" | "tasks" | "people" | "mail" | "settings";
 
 /** The project lead's view: progress, assigning files, people, and the Drive connection. */
 export function Dashboard() {
@@ -32,7 +33,7 @@ export function Dashboard() {
   useEffect(() => { if (!driveOff) refresh(false); }, [driveOff]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (driveOff) setTab("settings"); }, [driveOff]);
 
-  const tabs: [Tab, string, number?][] = [["overview", "Overview"], ["tasks", "Tasks"], ["people", "People", pending], ["settings", "Settings"]];
+  const tabs: [Tab, string, number?][] = [["overview", "Overview"], ["tasks", "Tasks"], ["people", "People", pending], ["mail", "Mail"], ["settings", "Settings"]];
   const nav = (
     <ToggleGroup type="single" spacing={1} value={tab} onValueChange={(v) => v && setTab(v as Tab)} className="no-scrollbar w-auto max-w-full overflow-x-auto">
       {tabs.map(([t, label, n]) => (
@@ -79,6 +80,7 @@ export function Dashboard() {
           !overview || !stats ? <DashSkeleton /> :
           tab === "overview" ? <OverviewTab ov={overview} stats={stats} goto={setTab} /> :
           tab === "tasks" ? <TasksTab ov={overview} refresh={() => refresh(false)} /> :
+          tab === "mail" ? <MailTab /> :
           <PeopleTab ov={overview} stats={stats} refresh={() => refresh(false)} />}
       </main>
     </div>

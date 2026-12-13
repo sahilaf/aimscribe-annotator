@@ -147,6 +147,9 @@ export class ApiStore implements Store {
   folder(change: { add?: string; remove?: string; id?: string; task?: "transcript" | "diarization" | null }) { return this.send("/api/admin/folders", change); }
   person(change: { email: string; name?: string; role?: string; status?: string; remove?: boolean }) { return this.send("/api/admin/users", change); }
   assign(change: { keys: string[]; email: string; kind: "annotate" | "review" | "diarize" | "diar_review"; action: "add" | "remove" }) { return this.send("/api/admin/assign", change); }
+  mail() { return this.get<MailData>("/api/admin/mail"); }
+  saveMail(change: { supervisors?: string[]; jobs?: MailJob[] }) { return this.send("/api/admin/mail", change); }
+  sendMail(req: { job: string; test?: boolean; only?: string }) { return this.send<{ sent: number; failed: number; error: string }>("/api/admin/mail/send", req, "POST", false); }
 }
 
 export interface Person { email: string; name: string; picture?: string; role: "annotator" | "reviewer" | "admin"; status: "pending" | "active" | "blocked"; joined: string; owner?: boolean }
@@ -156,4 +159,14 @@ export interface Overview {
   project: Project;
   drive: { connected: boolean; account: { email: string; name: string } | null };
   updated: string;
+}
+
+export interface MailJob {
+  id: string; name: string; audience: "annotators" | "admins" | "supervisors"; at: string; repeat: "none" | "daily" | "weekly";
+  enabled: boolean; exclude: string[]; subject: string; body: string; lastSent?: string;
+}
+export interface MailLog { at: string; job: string; to: string; subject: string; ok: boolean; error?: string; test?: boolean }
+export interface MailData {
+  mail: { supervisors: string[]; jobs: MailJob[]; log: MailLog[]; link: string };
+  report: any; status: { ok: boolean; reason: string }; sender: string; link: string; me: string;
 }

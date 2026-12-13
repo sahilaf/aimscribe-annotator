@@ -4,6 +4,7 @@ import { buildProject, annotatorTag, FOLDER, itemStatus, forTask, myTasks, newer
 import { parseTranscript, newDoc, checkDoc, docToSRT, docToRTTM, renderMarked, stripMarks, docProperties, speakerList } from "../src/lib/formats.js";
 import { parseWav, wavPeaks, synthWav, wavClip } from "../src/lib/audio.js";
 import { toBangla, isPhoneticChar } from "../src/lib/phonetic.js";
+import { defaultMail, buildReport, recipientsOf, renderMail, isDue, nextAt, fmtWhen, toLocalInput, fromLocalInput, checkJob } from "../src/lib/mail.js";
 import { workloadByPerson, myWorkload, shareDone, timeLeft } from "../src/lib/workload.js";
 
 let n = 0;
@@ -291,6 +292,49 @@ test("workload: assigned hours split into done, under way and left", () => {
   // 0.5 h audio left, half of it speech, 4 h work per speech hour -> 1 h
   assert.equal(timeLeft(mine), 3600);
   assert.equal(timeLeft({ ...mine, speechDone: 100 }), null, "no estimate before 5 min of speech");
+});
+
+test("progress mails: recipients, text, schedule", () => {
+  const H = 3600 * 32000 + 44;
+  const item = (key, outputs, assigned) => ({ key, base: key, audio: { size: H }, outputs, transcriptOutputs: outputs, diarOutputs: [], assigned, sources: [] });
+  const project = { sets: [{ id: "s", name: "test_set", items: [
+    item("s/A", [{ annotator: "ann@x", status: "done", checked: 10, total: 10, spent: 0, speech: 0 }], [{ email: "ann@x", kind: "annotate" }]),
+    item("s/B", [], [{ email: "ann@x", kind: "annotate" }, { email: "gone@x", kind: "annotate" }]),
+    item("s/C", [], []),
+  ] }] };
+  const users = { "ann@x": { name: "Ann Rahman", status: "active" }, "gone@x": { name: "Gone", status: "blocked" } };
+  const report = buildReport(project, users, ["boss@x"], "2026-12-15T06:01:00.000Z");
+  const mail = { ...defaultMail(), supervisors: ["sir@x"] };
+  assert.ok(mail.jobs.every((j) => !j.enabled && j.repeat === "none"), "nothing sends or repeats until the admin allows it");
+  const [toAnn, toAdmins, toSup] = mail.jobs.map((j) => ({ ...j, enabled: true }));
+  assert.deepEqual(recipientsOf(toAnn, report, mail).map((r) => r.email), ["ann@x"], "blocked people get nothing");
+  assert.deepEqual(recipientsOf({ ...toAnn, exclude: ["ann@x"] }, report, mail), []);
+  assert.deepEqual(recipientsOf(toAdmins, report, mail).map((r) => r.email), ["boss@x"]);
+  assert.deepEqual(recipientsOf(toSup, report, mail).map((r) => r.email), ["sir@x"]);
+  const m = renderMail(toAnn, { email: "ann@x", name: "Ann Rahman" }, report, { link: "https://app.test", supervisorAt: toSup.at });
+  assert.equal(m.subject, "Your AIMScribe progress: 15 Dec 2026");
+  assert.ok(m.text.startsWith("Dear Ann Rahman,"));
+  assert.ok(/Left\s+1\.0 h, 1 file$/m.test(m.text), m.text);
+  assert.ok(m.text.includes("On 15 Dec 2026, 12:01 pm a summary"));
+  assert.ok(m.html.includes("<table") && m.html.includes('href="https://app.test"'));
+  const s = renderMail(toSup, { email: "sir@x", name: "" }, report, {});
+  assert.ok(s.text.includes("Transcription  1 of 3 (33%)"), s.text);
+  assert.ok(s.text.includes("Ann Rahman"));
+  assert.ok(!renderMail({ ...toAnn, body: "Hi <b>{{name}}</b>" }, { email: "x@x", name: "<script>" }, report).html.includes("<script>"), "escaped");
+  // times are Bangladesh time
+  assert.equal(fmtWhen("2026-12-15T06:01:00.000Z"), "15 Dec 2026, 12:01 pm");
+  assert.equal(toLocalInput("2026-12-15T06:01:00.000Z"), "2026-12-15T12:01");
+  assert.equal(fromLocalInput("2026-12-15T12:01"), "2026-12-15T06:01:00.000Z");
+  const at = Date.parse(toAnn.at);
+  assert.equal(isDue(mail.jobs[0], at + 1000), false, "default mails are off");
+  assert.equal(isDue(toAnn, at - 1000), false);
+  assert.equal(isDue(toAnn, at + 1000), true);
+  assert.equal(isDue({ ...toAnn, lastSent: toAnn.at }, at + 1000), false, "sent once");
+  assert.equal(isDue({ ...toAnn, enabled: false }, at + 1000), false);
+  assert.equal(nextAt(toAnn, at + 1000), toAnn.at);
+  assert.equal(nextAt({ ...toAnn, repeat: "daily" }, at + 3 * 864e5 + 5), "2026-12-19T06:01:00.000Z", "skips missed days");
+  assert.equal(checkJob({ ...toAnn, subject: " " }), "Add a subject");
+  assert.equal(checkJob(toAnn), "");
 });
 
 console.log(`\n${n} tests passed`);

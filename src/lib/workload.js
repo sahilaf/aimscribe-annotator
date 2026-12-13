@@ -32,11 +32,11 @@ function add(w, sec, share, started) {
   }
 }
 
-/** Admin: everyone's assigned work, from the assignments on each file. email -> { annotate, review } */
+/** Admin: everyone's assigned work, from the assignments on each file. email -> { annotate, review, pace } */
 export function workloadByPerson(project) {
   const by = new Map();
   const get = (email) => {
-    if (!by.has(email)) by.set(email, { annotate: empty(), review: empty() });
+    if (!by.has(email)) by.set(email, { annotate: empty(), review: empty(), spentDone: 0, speechDone: 0, audioDone: 0 });
     return by.get(email);
   };
   for (const set of project?.sets || []) for (const it of set.items) {
@@ -46,6 +46,7 @@ export function workloadByPerson(project) {
       if (a.kind === "annotate") {
         const own = it.outputs.find((o) => o.annotator === a.email);
         add(w.annotate, sec, shareDone(own), !!own);
+        if (own && FINISHED.has(own.status)) { w.spentDone += own.spent || 0; w.speechDone += own.speech || 0; w.audioDone += sec; }
       } else {
         const reviewed = it.outputs.some((o) => o.status === "reviewed");
         add(w.review, sec, reviewed ? 1 : 0, false);

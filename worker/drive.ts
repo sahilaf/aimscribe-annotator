@@ -41,7 +41,13 @@ const FIELDS = "id,name,mimeType,size,modifiedTime,parents,properties,driveId,sh
 const FOLDER = "application/vnd.google-apps.folder";
 
 // One access token per Worker instance, refreshed a minute before it expires.
-let cached = { token: "", exp: 0, rt: "" };
+let cached = { token: "", exp: 0, rt: "", scope: "" };
+
+/** The owner's access token and the permissions it carries (Drive, and Gmail sending once granted). */
+export async function ownerToken(env: Env): Promise<{ token: string; scope: string }> {
+  const token = await (new GoogleDrive(env) as any).token();
+  return { token, scope: cached.scope };
+}
 
 export class GoogleDrive implements Drive {
   constructor(private env: Env) {}
@@ -55,11 +61,11 @@ export class GoogleDrive implements Drive {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: this.env.GOOGLE_CLIENT_ID, client_secret: this.env.GOOGLE_CLIENT_SECRET || "", refresh_token: rt, grant_type: "refresh_token" }),
     });
-    const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
+    const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; scope?: string; error?: string; error_description?: string };
     if (!res.ok || !body.access_token) {
       throw new DriveError("drive_token_invalid", `Google refused the stored Drive key (${body.error || res.status}). Reconnect Drive in Settings.`, 503);
     }
-    cached = { token: body.access_token, exp: Date.now() + ((body.expires_in || 3600) - 60) * 1000, rt };
+    cached = { token: body.access_token, exp: Date.now() + ((body.expires_in || 3600) - 60) * 1000, rt, scope: body.scope || "" };
     return cached.token;
   }
 

@@ -15,6 +15,8 @@ import { loadState, updateState, getIndex, invalidateIndex, type State, type Rol
 import { annotatorTag, OUTPUT_DIR, DIAR_DIR, APP_ID, taskOfDir } from "../src/lib/project.js";
 import { docProperties, SCHEMA } from "../src/lib/formats.js";
 import { folderIdFrom } from "../src/lib/util.js";
+import { GMAIL_SCOPE, mailStatus, reportFor, sendJob, addLog, runDue } from "./mail";
+import { mailConfig, checkJob, EMAIL_RE } from "../src/lib/mail.js";
 
 class HttpError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -39,6 +41,16 @@ export default {
       console.error(e);
       return json({ error: "server_error", message: (e as Error).message || "Server error" }, 500);
     }
+  },
+  /** Every minute (wrangler.jsonc crons): send the progress mails that are due. */
+  async scheduled(_ev: ScheduledController, env: Env, ctx: ExecutionContext) {
+    if (!driveConnected(env)) return;
+    const d = driveFor(env);
+    ctx.waitUntil((async () => {
+      const { state } = await loadState(d, env, true);
+      const sent = await runDue(env, d, adminEmails(env), (state as any).mail?.link || "");
+      if (sent.length) console.log("mail", JSON.stringify(sent.map((x) => ({ job: x.job, ok: x.ok, error: x.error }))));
+    })().catch((e) => console.error("mail run failed", e)));
   },
 } satisfies ExportedHandler<Env>;
 
@@ -141,7 +153,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const data = btoa(JSON.stringify({ e: c.email, x: Date.now() + 10 * 60e3 }));
     const q = new URLSearchParams({
       client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${url.origin}/api/admin/drive/callback`, response_type: "code",
-      scope: `openid email ${DRIVE_SCOPE}`, access_type: "offline", prompt: "consent", login_hint: c.email,
+      scope: `openid email ${DRIVE_SCOPE} ${GMAIL_SCOPE}`, access_type: "offline", prompt: "consent", login_hint: c.email,
       state: `${data}.${await sign(env, data)}`,
     });
     return Response.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q}`, 302);
@@ -257,6 +269,55 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       let account: { email: string; name: string } | null = null;
       try { account = await c.d.account(); } catch { /* shown as not connected */ }
       return json({ folders: c.state.folders, users, project: { sets, count: idx.project.count }, drive: { connected: !!account, account }, updated: c.state.updated });
+    }
+
+    // ------------------------------------------------------------ progress mails
+    if (p === "/api/admin/mail" && m === "GET") {
+      const cfg = mailConfig((c.state as any).mail);
+      const [report, status] = await Promise.all([reportFor(c.d, c.state, adminEmails(env)), mailStatus(env)]);
+      let sender = "";
+      try { sender = (await c.d.account()).email; } catch { /* shown as not connected */ }
+      return json({ mail: cfg, report, status, sender, link: url.origin, me: c.me });
+    }
+    if (p === "/api/admin/mail" && m === "POST") {
+      const b = await body<{ supervisors?: string[]; jobs?: any[] }>(req, 3e5);
+      if (b.supervisors) {
+        b.supervisors = [...new Set(b.supervisors.map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
+        const bad = b.supervisors.find((e) => !EMAIL_RE.test(e));
+        if (bad) fail(400, "bad_email", `"${bad}" is not an email address`);
+      }
+      if (b.jobs) {
+        if (!Array.isArray(b.jobs) || b.jobs.length > 20) fail(400, "bad_jobs", "Bad mail list");
+        for (const j of b.jobs) { const err = checkJob(j); if (err) fail(400, "bad_job", `${j?.name || "Mail"}: ${err}`); }
+      }
+      await updateState(c.d, env, (st: any) => {
+        const cfg = mailConfig(st.mail);
+        if (b.supervisors) cfg.supervisors = b.supervisors;
+        if (b.jobs) {
+          cfg.jobs = b.jobs.map((j) => {
+            const old = cfg.jobs.find((x: any) => x.id === j.id);
+            return {
+              id: String(j.id || crypto.randomUUID().slice(0, 8)), name: String(j.name || "Mail").slice(0, 80), audience: j.audience,
+              at: j.at ? new Date(j.at).toISOString() : "", repeat: j.repeat || "none", enabled: !!j.enabled,
+              exclude: (Array.isArray(j.exclude) ? j.exclude : []).map((e: string) => String(e).toLowerCase()),
+              subject: String(j.subject), body: String(j.body), ...(old?.lastSent ? { lastSent: old.lastSent } : {}),
+            };
+          });
+        }
+        cfg.link = url.origin;
+        st.mail = cfg;
+      });
+      return json({ ok: true });
+    }
+    if (p === "/api/admin/mail/send" && m === "POST") {
+      const b = await body<{ job: string; test?: boolean; only?: string }>(req, 1e4);
+      const status = await mailStatus(env);
+      if (!status.ok) fail(409, "mail_off", status.reason === "needs_gmail" ? "Gmail sending is not allowed yet. Reconnect Drive in Settings and tick \"Send email on your behalf\"." : status.reason);
+      const { state } = await loadState(c.d, env, true);
+      const log = await sendJob(env, c.d, state, adminEmails(env), b.job, { link: url.origin, testTo: b.test ? c.me : undefined, only: b.only });
+      await addLog(c.d, env, log);
+      const failed = log.filter((x) => !x.ok);
+      return json({ sent: log.length - failed.length, failed: failed.length, error: failed[0]?.error || "" });
     }
 
     if (p === "/api/admin/folders" && m === "POST") {
@@ -444,8 +505,10 @@ async function driveCallback(req: Request, env: Env, url: URL) {
   }
   if (!(t.scope || "").includes(DRIVE_SCOPE)) return page("Drive", `<h1 class="err">Drive box not ticked</h1><p>Start again and tick the Google Drive permission.</p><p><a href="/">Back</a></p>`);
   const who = await verifyGoogleToken(env, t.access_token || "").catch(() => ({ email: "your Google account" }));
+  const mailOk = (t.scope || "").includes(GMAIL_SCOPE);
   return page("Drive connected", `<h1 class="ok">Drive connected as ${escapeHtml(who.email)}</h1>
 <p>One last step, so the app can keep using your Drive: save this key in Cloudflare.</p>
+${mailOk ? "<p>Progress mails can be sent from this account too.</p>" : "<p><b>Progress mails:</b> the \"Send email on your behalf\" box was not ticked, so the Mail tab cannot send. Connect again and tick it if you want mails.</p>"}
 <textarea readonly onclick="this.select()">${escapeHtml(t.refresh_token)}</textarea>
 <ol><li>Open Cloudflare → <b>Workers &amp; Pages</b> → <b>aimscribe-annotator</b> → <b>Settings</b> → <b>Variables and Secrets</b>.</li>
 <li><b>Add</b> → Type <b>Secret</b> → Name <code>DRIVE_REFRESH_TOKEN</code> → paste the key above → <b>Deploy</b>.</li>

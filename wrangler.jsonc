@@ -17,5 +17,7 @@
     "GOOGLE_CLIENT_ID": "285266232303-pifn3lmtami33mmccikfof141r2c9sb4.apps.googleusercontent.com"
   },
   "keep_vars": true,
+  // progress mails (Mail tab): check every minute whether one is due
+  "triggers": { "crons": ["* * * * *"] },
   "observability": { "enabled": true }
 }
