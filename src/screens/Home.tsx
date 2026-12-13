@@ -15,6 +15,8 @@ import { openItem, pendingLocal } from "@/state/editor";
 import { confirm } from "@/state/dialogs";
 import { itemStatus } from "@/lib/project.js";
 import { fmtAgo, fmtHours, fmtMB } from "@/lib/util.js";
+import { myWorkload, timeLeft } from "@/lib/workload.js";
+import { WorkBar, WorkLegend } from "@/components/WorkBar";
 import { resetDemo } from "@/lib/demo.js";
 import { getTheme, setTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -74,6 +76,7 @@ export function Home() {
         ) : set ? (
           <>
             {tasks.length > 1 && <div className="pt-6"><TaskSwitch /></div>}
+            <MyWork />
             <SetView set={set} />
           </>
         ) : project ? (
@@ -263,6 +266,66 @@ function SetView({ set }: { set: DataSet }) {
 
       {demo && <TeamCard />}
     </>
+  );
+}
+
+/** The signed-in person's assigned work across all sets for this task: done, left, and time left at their pace. */
+function MyWork() {
+  const { project, user, task } = useSession();
+  const w = useMemo(() => myWorkload(project, user!.email), [project, user]);
+  const a = w.annotate, r = w.review;
+  if (!a.files && !r.files) return null; // admins see every file, nothing is "theirs"
+  const est = timeLeft(w);
+  const work = task === "diarization" ? "diarization" : "transcription";
+  const pct = a.sec ? Math.round((a.doneSec / a.sec) * 100) : 0;
+  return (
+    <section className="mt-8 rounded-3xl border bg-card p-5 shadow-soft sm:p-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <MonoLabel className="text-[10px]">My work · {work}</MonoLabel>
+          {a.files > 0 ? (
+            <h2 className="mt-1 text-[26px] font-semibold leading-tight tracking-tight tabular">
+              {fmtHours(a.leftSec)} left <span className="text-lg font-normal text-muted-foreground">of {fmtHours(a.sec)} assigned</span>
+            </h2>
+          ) : (
+            <h2 className="mt-1 text-[26px] font-semibold leading-tight tracking-tight tabular">
+              {fmtHours(r.leftSec)} to review <span className="text-lg font-normal text-muted-foreground">of {fmtHours(r.sec)}</span>
+            </h2>
+          )}
+        </div>
+        <WorkLegend />
+      </div>
+      {a.files > 0 && (
+        <>
+          <div className="mt-4"><WorkBar w={a} label="My files" /></div>
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Fact label="Done" value={`${pct}%`} sub={`${fmtHours(a.doneSec)} of audio`} />
+            <Fact label="Files left" value={`${a.leftFiles}`} sub={`of ${a.files}${a.startedFiles ? ` · ${a.startedFiles} started` : ""}`} />
+            <Fact label="Files finished" value={`${a.doneFiles}`} sub={a.doneFiles === a.files ? "all done" : "done or reviewed"} />
+            <Fact label="Time left" value={est != null ? `≈ ${fmtHours(est)}` : "–"} sub={est != null ? "at your pace so far" : "shown after your first files"} />
+          </div>
+        </>
+      )}
+      {r.files > 0 && a.files > 0 && (
+        <div className="mt-5 border-t pt-4">
+          <p className="flex justify-between font-mono text-xs text-muted-foreground tabular">
+            <span>Review</span><span>{fmtHours(r.leftSec)} left · {r.leftFiles} of {r.files} files</span>
+          </p>
+          <div className="mt-2"><WorkBar w={r} thin label="Review" /></div>
+        </div>
+      )}
+      {r.files > 0 && !a.files && <div className="mt-4"><WorkBar w={r} label="Review" /></div>}
+    </section>
+  );
+}
+
+function Fact({ label, value, sub }: { label: string; value: string; sub: string }) {
+  return (
+    <div className="rounded-2xl bg-secondary/60 px-4 py-3">
+      <MonoLabel className="text-[10px]">{label}</MonoLabel>
+      <p className="mt-1 text-xl font-semibold leading-none tracking-tight tabular">{value}</p>
+      <p className="mt-1.5 text-xs text-muted-foreground">{sub}</p>
+    </div>
   );
 }
 

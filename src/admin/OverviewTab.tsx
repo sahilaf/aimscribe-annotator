@@ -1,4 +1,7 @@
+import { useMemo } from "react";
 import { ArrowRight, Clock3, Inbox } from "lucide-react";
+import { WorkBar, WorkLegend, type Work } from "@/components/WorkBar";
+import { workloadByPerson } from "@/lib/workload.js";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Initials, MonoLabel } from "@/components/bits";
@@ -24,6 +27,60 @@ function Tile({ label, value, sub, children, className }: { label: string; value
       {sub && <p className="mt-2 text-[13px] leading-snug text-muted-foreground">{sub}</p>}
       {children}
     </div>
+  );
+}
+
+/** Everyone's assigned work in hours of audio: finished, under way and left, on one scale. */
+function AssignedWork({ ov, stats, goto }: { ov: Overview; stats: Stats; goto: (t: Tab) => void }) {
+  const rows = useMemo(() => {
+    const by = workloadByPerson(ov.project) as Map<string, { annotate: Work; review: Work }>;
+    return [...by.entries()]
+      .map(([email, w]) => ({ email, name: stats.people.find((p) => p.email === email)?.name || email, ...w, total: w.annotate.sec + w.review.sec }))
+      .filter((r) => r.total > 0)
+      .sort((a, b) => b.annotate.leftSec - a.annotate.leftSec || b.total - a.total);
+  }, [ov, stats]);
+  const scale = Math.max(1, ...rows.map((r) => Math.max(r.annotate.sec, r.review.sec)));
+  const team = rows.reduce((t, r) => ({ sec: t.sec + r.annotate.sec, left: t.left + r.annotate.leftSec }), { sec: 0, left: 0 });
+  const work = ov.project.task === "diarization" ? "Diarization" : "Transcription";
+  return (
+    <section className="rounded-3xl border bg-card p-5 shadow-soft sm:p-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <MonoLabel className="text-[10px]">Team</MonoLabel>
+          <h2 className="mt-1 text-lg font-semibold tracking-tight">Assigned work by person</h2>
+          <p className="mt-0.5 text-[13px] text-muted-foreground">
+            {rows.length ? `${work}: ${fmtHours(team.left)} of audio left of ${fmtHours(team.sec)} assigned` : "Hours of audio each person has been given"}
+          </p>
+        </div>
+        <WorkLegend />
+      </div>
+      <div className="mt-5 grid gap-4">
+        {rows.map((r) => (
+          <div key={r.email} className="grid items-center gap-x-4 gap-y-1.5 sm:grid-cols-[170px_1fr_190px]">
+            <span className="flex min-w-0 items-center gap-2.5"><Initials name={r.name} /><span className="truncate font-medium">{r.name}</span></span>
+            <div className="grid gap-1">
+              {r.annotate.files > 0 && <WorkBar w={r.annotate} scale={scale} label={work} />}
+              {r.review.files > 0 && <WorkBar w={r.review} scale={scale} thin label="Review" />}
+            </div>
+            <div className="font-mono text-xs leading-snug tabular sm:text-right">
+              {r.annotate.files > 0 && (
+                <>
+                  <p>{fmtHours(r.annotate.leftSec)} left <span className="text-muted-foreground">of {fmtHours(r.annotate.sec)}</span></p>
+                  <p className="text-muted-foreground">{r.annotate.leftFiles} of {r.annotate.files} files left</p>
+                </>
+              )}
+              {r.review.files > 0 && (
+                <p className="text-muted-foreground" title={`Review: ${r.review.leftFiles} of ${r.review.files} files left`}>review {fmtHours(r.review.leftSec)} · {r.review.leftFiles} files</p>
+              )}
+            </div>
+          </div>
+        ))}
+        {!rows.length && (
+          <p className="py-4 text-sm text-muted-foreground">Nobody has files for {work.toLowerCase()} yet.{" "}
+            <Button variant="link" className="h-auto px-0" onClick={() => goto("tasks")}>Assign files</Button></p>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -84,6 +141,8 @@ export function OverviewTab({ ov, stats, goto }: { ov: Overview; stats: Stats; g
           ))}
         </div>
       </section>
+
+      <AssignedWork ov={ov} stats={stats} goto={goto} />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
         <section className="min-w-0 rounded-3xl border bg-card shadow-soft">

@@ -4,6 +4,7 @@ import { buildProject, annotatorTag, FOLDER, itemStatus, forTask, myTasks, newer
 import { parseTranscript, newDoc, checkDoc, docToSRT, docToRTTM, renderMarked, stripMarks, docProperties, speakerList } from "../src/lib/formats.js";
 import { parseWav, wavPeaks, synthWav, wavClip } from "../src/lib/audio.js";
 import { toBangla, isPhoneticChar } from "../src/lib/phonetic.js";
+import { workloadByPerson, myWorkload, shareDone, timeLeft } from "../src/lib/workload.js";
 
 let n = 0;
 const test = (name, fn) => { fn(); n++; console.log("ok", name); };
@@ -258,6 +259,38 @@ test("phonetic Bangla typing: common words, clusters only where Bangla has them"
   assert.equal(isPhoneticChar("k"), true);
   assert.equal(isPhoneticChar(" "), false);
   assert.equal(isPhoneticChar("।"), false);
+});
+
+test("workload: assigned hours split into done, under way and left", () => {
+  const H = 3600 * 32000 + 44; // one hour of 16 kHz mono 16-bit audio, as a file size
+  const out = (annotator, status, checked = 0, total = 10, extra = {}) => ({ annotator, status, checked, total, spent: 0, speech: 0, ...extra });
+  const item = (base, outputs, assigned, access) => ({ base, audio: { size: H }, outputs, assigned, access });
+  const project = { sets: [{ items: [
+    item("A", [out("ann@x", "done")], [{ email: "ann@x", kind: "annotate" }, { email: "rev@x", kind: "review" }]),
+    item("B", [out("ann@x", "in_progress", 5)], [{ email: "ann@x", kind: "annotate" }]),
+    item("C", [], [{ email: "ann@x", kind: "annotate" }]),
+    item("D", [out("bob@x", "reviewed")], [{ email: "bob@x", kind: "annotate" }, { email: "rev@x", kind: "review" }]),
+  ] }] };
+  const by = workloadByPerson(project);
+  const a = by.get("ann@x").annotate;
+  assert.deepEqual([a.files, a.sec / 3600, a.doneSec / 3600, a.leftSec / 3600], [3, 3, 1.5, 1.5]);
+  assert.deepEqual([a.doneFiles, a.startedFiles, a.leftFiles, a.startedSec / 3600], [1, 1, 2, 0.5]);
+  const r = by.get("rev@x").review;
+  assert.deepEqual([r.files, r.doneSec / 3600, r.leftSec / 3600], [2, 1, 1], "a review is done once the file is reviewed");
+  assert.equal(by.get("bob@x").annotate.leftSec, 0);
+  assert.equal(shareDone(out("x", "returned", 9, 10)), 0.9, "returned work counts what is still ticked");
+  // the annotator's own view comes from access, not assignments
+  const mine = myWorkload({ sets: [{ items: [
+    item("A", [out("ann@x", "done", 10, 10, { spent: 7200, speech: 1800 })], undefined, { annotate: true, review: false }),
+    item("B", [out("ann@x", "in_progress", 5)], undefined, { annotate: true, review: false }),
+    item("Z", [out("bob@x", "done")], undefined, { annotate: false, review: true }),
+    item("Q", [], undefined, undefined),
+  ] }] }, "ann@x");
+  assert.deepEqual([mine.annotate.files, mine.annotate.leftSec / 3600, mine.review.files, mine.review.leftSec / 3600], [2, 0.5, 1, 1]);
+  assert.deepEqual([mine.spentDone, mine.speechDone], [7200, 1800]);
+  // 0.5 h audio left, half of it speech, 4 h work per speech hour -> 1 h
+  assert.equal(timeLeft(mine), 3600);
+  assert.equal(timeLeft({ ...mine, speechDone: 100 }), null, "no estimate before 5 min of speech");
 });
 
 console.log(`\n${n} tests passed`);
