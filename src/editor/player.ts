@@ -46,7 +46,10 @@ function make() {
   const a = new Audio();
   a.preload = "auto";
   a.setAttribute("playsinline", "");
-  a.playbackRate = rate;
+  // Loading a source resets playbackRate to defaultPlaybackRate, and every play loads a new clip:
+  // set both, and again once the clip has loaded (some browsers reset it late).
+  a.defaultPlaybackRate = a.playbackRate = rate;
+  a.addEventListener("loadedmetadata", () => { if (a.playbackRate !== rate) a.playbackRate = rate; });
   // Events from an element that has since been replaced are ignored.
   const mine = (f: () => void) => () => { if (a === el) f(); };
   a.addEventListener("play", mine(() => { if (!raf) raf = requestAnimationFrame(frame); notify(); }));
@@ -151,6 +154,7 @@ function playClip(from: number, to: number, reuse = false) {
   clipEnd = c.end;
   onClip = true;
   el.src = url;
+  el.defaultPlaybackRate = el.playbackRate = rate;
   if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
   emit();
   return played(el.play());
@@ -257,9 +261,11 @@ export const player = {
   },
   get stopAt() { return pcm ? (mode === "range" ? rangeTo : null) : stopAt; },
   setRate(r: number) {
+    if (!(r > 0)) return;
     rate = r;
-    el.playbackRate = r;
+    el.defaultPlaybackRate = el.playbackRate = r;
     localStorage.setItem("aimscribe:rate", String(r));
+    notify(); // the speed menu shows the new value
   },
   onTime(f: (t: number) => void) {
     timeSubs.add(f);
