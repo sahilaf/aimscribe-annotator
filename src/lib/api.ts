@@ -148,7 +148,7 @@ export class ApiStore implements Store {
   person(change: { email: string; name?: string; role?: string; status?: string; remove?: boolean }) { return this.send("/api/admin/users", change); }
   assign(change: { keys: string[]; email: string; kind: "annotate" | "review" | "diarize" | "diar_review"; action: "add" | "remove" }) { return this.send("/api/admin/assign", change); }
   mail() { return this.get<MailData>("/api/admin/mail"); }
-  saveMail(change: { supervisors?: string[]; jobs?: MailJob[] }) { return this.send("/api/admin/mail", change); }
+  saveMail(change: { supervisors?: string[]; jobs?: MailJob[]; scope?: MailScope }) { return this.send("/api/admin/mail", change); }
   sendMail(req: { job: string; test?: boolean; only?: string }) { return this.send<{ sent: number; failed: number; error: string }>("/api/admin/mail/send", req, "POST", false); }
 }
 
@@ -165,8 +165,9 @@ export interface MailJob {
   id: string; name: string; audience: "annotators" | "admins" | "supervisors"; at: string; repeat: "none" | "daily" | "weekly";
   enabled: boolean; exclude: string[]; subject: string; body: string; lastSent?: string;
 }
+export interface MailScope { task: "transcript" | "diarization" | "both"; sets: string[] }
 export interface MailLog { at: string; job: string; to: string; subject: string; ok: boolean; error?: string; test?: boolean }
 export interface MailData {
-  mail: { supervisors: string[]; jobs: MailJob[]; log: MailLog[]; link: string };
-  report: any; status: { ok: boolean; reason: string }; sender: string; link: string; me: string;
+  mail: { supervisors: string[]; scope: MailScope | null; jobs: MailJob[]; log: MailLog[]; link: string };
+  status: { ok: boolean; reason: string }; link: string; me: string;
 }

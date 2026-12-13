@@ -23,7 +23,7 @@ export async function reportFor(d: Drive, state: State, admins: string[]) {
   const users: Record<string, { name: string; status?: string }> = {};
   for (const [e, u] of Object.entries(state.users)) users[e] = { name: u.name, status: u.status };
   const allAdmins = [...new Set([...admins, ...Object.entries(state.users).filter(([, u]) => u.role === "admin" && u.status !== "blocked").map(([e]) => e)])];
-  return buildReport(project, users, allAdmins);
+  return buildReport(project, users, allAdmins, new Date().toISOString(), mailConfig((state as any).mail).scope);
 }
 
 /** Can mail be sent now? { ok, reason, from } */

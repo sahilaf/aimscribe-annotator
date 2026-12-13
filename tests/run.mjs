@@ -4,7 +4,7 @@ import { buildProject, annotatorTag, FOLDER, itemStatus, forTask, myTasks, newer
 import { parseTranscript, newDoc, checkDoc, docToSRT, docToRTTM, renderMarked, stripMarks, docProperties, speakerList } from "../src/lib/formats.js";
 import { parseWav, wavPeaks, synthWav, wavClip } from "../src/lib/audio.js";
 import { toBangla, isPhoneticChar } from "../src/lib/phonetic.js";
-import { defaultMail, buildReport, recipientsOf, renderMail, isDue, nextAt, fmtWhen, toLocalInput, fromLocalInput, checkJob } from "../src/lib/mail.js";
+import { defaultMail, buildReport, reportFromOverview, recipientsOf, renderMail, isDue, nextAt, fmtWhen, toLocalInput, fromLocalInput, checkJob } from "../src/lib/mail.js";
 import { workloadByPerson, myWorkload, shareDone, timeLeft } from "../src/lib/workload.js";
 
 let n = 0;
@@ -318,9 +318,23 @@ test("progress mails: recipients, text, schedule", () => {
   assert.ok(m.text.includes("On 15 Dec 2026, 12:01 pm a summary"));
   assert.ok(m.html.includes("<table") && m.html.includes('href="https://app.test"'));
   const s = renderMail(toSup, { email: "sir@x", name: "" }, report, {});
-  assert.ok(s.text.includes("Transcription  1 of 3 (33%)"), s.text);
+  assert.ok(s.text.includes("Transcription · test_set  1 of 3 (33%)"), s.text);
   assert.ok(s.text.includes("Ann Rahman"));
   assert.ok(!renderMail({ ...toAnn, body: "Hi <b>{{name}}</b>" }, { email: "x@x", name: "<script>" }, report).html.includes("<script>"), "escaped");
+  // the mails cover transcription in benchmark_v1 unless the admin chooses otherwise
+  const two = { sets: [
+    { id: "b", name: "benchmark_v1", items: [item("b/G01", [], [{ email: "ann@x", kind: "annotate" }, { email: "ruma@x", kind: "diarize" }])] },
+    { id: "t", name: "train_set", items: [item("t/T001", [], [{ email: "tom@x", kind: "annotate" }])] },
+  ] };
+  const r2 = buildReport(two, users, [], "2026-12-15T06:01:00.000Z");
+  assert.deepEqual(r2.scope, { task: "transcript", sets: ["b"] });
+  assert.deepEqual(r2.tasks.map((t) => t.label), ["Transcription · benchmark_v1"]);
+  assert.deepEqual(recipientsOf(toAnn, r2, mail).map((r) => r.email), ["ann@x"], "no diarization or train_set people");
+  const r3 = buildReport(two, users, [], undefined, { task: "both", sets: ["b", "t"] });
+  assert.deepEqual(recipientsOf(toAnn, r3, mail).map((r) => r.email).sort(), ["ann@x", "ruma@x", "tom@x"]);
+  // the Mail tab's copy, made from the admin overview, matches what the server sends from
+  const ov = { project: two, users: [{ email: "boss@x", name: "Boss", role: "admin", status: "active" }, { email: "ann@x", name: "Ann Rahman", role: "annotator", status: "active" }] };
+  assert.deepEqual(reportFromOverview(ov, null, "t"), buildReport(two, { "boss@x": { name: "Boss", status: "active" }, "ann@x": { name: "Ann Rahman", status: "active" } }, ["boss@x"], "t", null));
   // times are Bangladesh time
   assert.equal(fmtWhen("2026-12-15T06:01:00.000Z"), "15 Dec 2026, 12:01 pm");
   assert.equal(toLocalInput("2026-12-15T06:01:00.000Z"), "2026-12-15T12:01");

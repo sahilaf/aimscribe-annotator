@@ -9,14 +9,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MonoLabel } from "@/components/bits";
-import { api } from "@/state/session";
+import { api, useSession } from "@/state/session";
 import { confirm } from "@/state/dialogs";
 import { fmtAgo, uid } from "@/lib/util.js";
 import { cn } from "@/lib/utils";
-import type { MailData, MailJob } from "@/lib/api";
+import type { MailData, MailJob, MailScope } from "@/lib/api";
 import {
   AUDIENCES, PLACEHOLDERS, TZ_NAME, SUPERVISOR_JOB, EMAIL_RE,
-  audienceOf, renderMail, fmtWhen, toLocalInput, fromLocalInput, checkJob,
+  audienceOf, renderMail, reportFromOverview, fmtWhen, toLocalInput, fromLocalInput, checkJob,
 } from "@/lib/mail.js";
 
 const REPEAT = { none: "Once", daily: "Every day", weekly: "Every week" } as const;
@@ -28,13 +28,20 @@ export function MailTab() {
     try { setData(await api!.mail()); setError(""); } catch (e) { setError((e as Error).message); }
   };
   useEffect(() => { load(); }, []);
+  // Each person's numbers come from the project the dashboard already loaded (refresh button in the
+  // header), so the tab opens without walking Drive again. Sending works them out afresh.
+  const { overview } = useSession();
+  const view = useMemo<View | null>(() => (data && overview
+    ? { ...data, report: reportFromOverview(overview, data.mail.scope), sender: overview.drive.account?.email || "" } : null), [data, overview]);
 
   if (error && !data) return <p className="rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>;
-  if (!data) return <div className="grid gap-4">{[0, 1, 2].map((i) => <div key={i} className="h-40 animate-pulse rounded-3xl bg-card" />)}</div>;
-  return <MailEditor data={data} reload={load} />;
+  if (!view) return <div className="grid gap-4">{[0, 1, 2].map((i) => <div key={i} className="h-40 animate-pulse rounded-3xl bg-card" />)}</div>;
+  return <MailEditor data={view} reload={load} />;
 }
 
-function MailEditor({ data, reload }: { data: MailData; reload: () => Promise<void> }) {
+type View = MailData & { report: any; sender: string };
+
+function MailEditor({ data, reload }: { data: View; reload: () => Promise<void> }) {
   const [jobs, setJobs] = useState<MailJob[]>(data.mail.jobs);
   const [sel, setSel] = useState(data.mail.jobs[0]?.id || "");
   const [busy, setBusy] = useState(false);
@@ -123,6 +130,7 @@ function MailEditor({ data, reload }: { data: MailData; reload: () => Promise<vo
 
       <SendStatus data={data} />
       <Supervisors data={data} reload={reload} />
+      <Scope data={data} reload={reload} />
 
       <div className="grid gap-3 md:grid-cols-3">
         {jobs.map((j) => {
@@ -281,7 +289,7 @@ function MailPreview({ html }: { html: string }) {
   );
 }
 
-function SendStatus({ data }: { data: MailData }) {
+function SendStatus({ data }: { data: View }) {
   if (data.status.ok) {
     return data.status.reason ? <p className="rounded-2xl bg-secondary/60 px-4 py-3 text-sm text-muted-foreground">{data.status.reason}</p> : null;
   }
@@ -301,7 +309,49 @@ function SendStatus({ data }: { data: MailData }) {
   );
 }
 
-function Supervisors({ data, reload }: { data: MailData; reload: () => Promise<void> }) {
+const TASK_LABEL = { transcript: "Transcription", diarization: "Diarization", both: "Both tasks" } as const;
+
+/** What the mails count: one task (or both) in the chosen sets. Saved at once; previews follow. */
+function Scope({ data, reload }: { data: View; reload: () => Promise<void> }) {
+  const scope: MailScope = data.report.scope;
+  const sets: { id: string; name: string; only: string | null }[] = data.report.allSets || [];
+  const [busy, setBusy] = useState(false);
+  const save = async (next: MailScope) => {
+    if (!next.sets.length) { toast.error("Keep at least one set"); return; }
+    setBusy(true);
+    try { await api!.saveMail({ scope: next }); await reload(); } catch (e) { toast.error((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  const fits = (s: { only: string | null }) => scope.task === "both" || !s.only || s.only === scope.task;
+  return (
+    <section className="rounded-3xl border bg-card p-5 shadow-soft sm:p-6">
+      <p className="font-medium">What the mails cover</p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Only this work is counted in every mail, and only people with work in it get the annotator mail.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Select value={scope.task} disabled={busy} onValueChange={(v) => save({ ...scope, task: v as MailScope["task"] })}>
+          <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+          <SelectContent>{Object.entries(TASK_LABEL).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
+        </Select>
+        <span className="text-sm text-muted-foreground">in</span>
+        {sets.map((s) => {
+          const on = scope.sets.includes(s.id);
+          return (
+            <button key={s.id} disabled={busy || !fits(s)} title={fits(s) ? "" : `${s.name} has no ${TASK_LABEL[scope.task as "transcript"].toLowerCase()} work`}
+              onClick={() => save({ ...scope, sets: on ? scope.sets.filter((x) => x !== s.id) : [...scope.sets, s.id] })}
+              className={cn("rounded-full border px-3 py-1 font-mono text-xs transition-colors disabled:opacity-40",
+                on ? "border-primary bg-primary/10 text-foreground" : "bg-secondary/60 text-muted-foreground hover:border-primary/50")}>
+              {on && <CheckCircle2 className="mr-1 inline size-3 text-primary" />}{s.name}
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function Supervisors({ data, reload }: { data: View; reload: () => Promise<void> }) {
   const [email, setEmail] = useState("");
   const list = data.mail.supervisors;
   const save = async (next: string[]) => {
@@ -336,7 +386,7 @@ function Supervisors({ data, reload }: { data: MailData; reload: () => Promise<v
   );
 }
 
-function Log({ data, jobs }: { data: MailData; jobs: MailJob[] }) {
+function Log({ data, jobs }: { data: View; jobs: MailJob[] }) {
   const name = (id: string) => jobs.find((j) => j.id === id)?.name || id;
   const log = data.mail.log.slice(0, 30);
   return (

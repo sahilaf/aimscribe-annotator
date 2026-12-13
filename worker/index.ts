@@ -15,7 +15,7 @@ import { loadState, updateState, getIndex, invalidateIndex, type State, type Rol
 import { annotatorTag, OUTPUT_DIR, DIAR_DIR, APP_ID, taskOfDir } from "../src/lib/project.js";
 import { docProperties, SCHEMA } from "../src/lib/formats.js";
 import { folderIdFrom } from "../src/lib/util.js";
-import { GMAIL_SCOPE, mailStatus, reportFor, sendJob, addLog, runDue } from "./mail";
+import { GMAIL_SCOPE, mailStatus, sendJob, addLog, runDue } from "./mail";
 import { mailConfig, checkJob, EMAIL_RE } from "../src/lib/mail.js";
 
 class HttpError extends Error {
@@ -273,14 +273,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 
     // ------------------------------------------------------------ progress mails
     if (p === "/api/admin/mail" && m === "GET") {
+      // Light on purpose: the dashboard already holds the project, so the Mail tab works out each
+      // person's numbers from that. Only sending reads the project again (worker/mail.ts).
       const cfg = mailConfig((c.state as any).mail);
-      const [report, status] = await Promise.all([reportFor(c.d, c.state, adminEmails(env)), mailStatus(env)]);
-      let sender = "";
-      try { sender = (await c.d.account()).email; } catch { /* shown as not connected */ }
-      return json({ mail: cfg, report, status, sender, link: url.origin, me: c.me });
+      return json({ mail: cfg, status: await mailStatus(env), link: url.origin, me: c.me });
     }
     if (p === "/api/admin/mail" && m === "POST") {
-      const b = await body<{ supervisors?: string[]; jobs?: any[] }>(req, 3e5);
+      const b = await body<{ supervisors?: string[]; jobs?: any[]; scope?: { task: string; sets: string[] } }>(req, 3e5);
+      if (b.scope && (!["transcript", "diarization", "both"].includes(b.scope.task) || !Array.isArray(b.scope.sets) || !b.scope.sets.length)) fail(400, "bad_scope", "Choose a task and at least one set");
       if (b.supervisors) {
         b.supervisors = [...new Set(b.supervisors.map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
         const bad = b.supervisors.find((e) => !EMAIL_RE.test(e));
@@ -293,6 +293,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       await updateState(c.d, env, (st: any) => {
         const cfg = mailConfig(st.mail);
         if (b.supervisors) cfg.supervisors = b.supervisors;
+        if (b.scope) cfg.scope = { task: b.scope.task, sets: b.scope.sets.map(String).slice(0, 100) };
         if (b.jobs) {
           cfg.jobs = b.jobs.map((j) => {
             const old = cfg.jobs.find((x: any) => x.id === j.id);

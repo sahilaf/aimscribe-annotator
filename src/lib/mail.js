@@ -36,7 +36,7 @@ export const PLACEHOLDERS = [
   ["{{name}}", "the person's name"],
   ["{{my_progress}}", "their own work: done and left (annotators)"],
   ["{{team_progress}}", "everyone's work, one row per person"],
-  ["{{project_progress}}", "files finished and audio left per task"],
+  ["{{project_progress}}", "files finished and audio left, for what the mails cover"],
   ["{{supervisor_time}}", "when the supervisor summary goes"],
   ["{{date}}", "today's date"],
   ["{{link}}", "link to the app"],
@@ -52,6 +52,7 @@ export function defaultMail() {
   const at = "2026-12-15T06:01:00.000Z"; // 15 Dec 2026, 12:01 pm Bangladesh time
   return {
     supervisors: [],
+    scope: null, // what the mails count; null = transcription in benchmark_v1 (resolveScope)
     jobs: [
       {
         id: "annotators", name: "Progress to each annotator", audience: "annotators", at, repeat: "none", enabled: false, exclude: [],
@@ -108,7 +109,7 @@ AIMScribe team`,
 export function mailConfig(saved) {
   const d = defaultMail();
   if (!saved) return d;
-  return { supervisors: saved.supervisors || [], jobs: Array.isArray(saved.jobs) ? saved.jobs : d.jobs, log: saved.log || [], link: saved.link || "" };
+  return { supervisors: saved.supervisors || [], scope: saved.scope || null, jobs: Array.isArray(saved.jobs) ? saved.jobs : d.jobs, log: saved.log || [], link: saved.link || "" };
 }
 
 // ---------------------------------------------------------------- the numbers
@@ -120,11 +121,36 @@ const FINISHED = new Set(["done", "reviewed"]);
  * Everything the mails say, from a project whose items carry `assigned` (the admin overview).
  * users: email -> { name }
  */
-export function buildReport(project, users, admins = [], at = new Date().toISOString()) {
+// ---------------------------------------------------------------- what the mails cover
+
+/** The set the mails cover unless the admin chooses otherwise. */
+export const DEFAULT_SET = "benchmark_v1";
+const isDefaultSet = (s) => String(s.name || "").split("/").includes(DEFAULT_SET);
+
+/**
+ * Which task and which sets the mails count: { task: "transcript" | "diarization" | "both", sets: [set ids] }.
+ * Unsaved: transcription in benchmark_v1 (every set when there is no benchmark_v1).
+ */
+export function resolveScope(scope, sets) {
+  const task = ["transcript", "diarization", "both"].includes(scope?.task) ? scope.task : "transcript";
+  const known = new Set(sets.map((s) => s.id));
+  let ids = Array.isArray(scope?.sets) ? scope.sets.filter((id) => known.has(id)) : null;
+  if (!ids || !ids.length) ids = sets.filter(isDefaultSet).map((s) => s.id);
+  if (!ids.length) ids = sets.map((s) => s.id);
+  return { task, sets: ids };
+}
+
+export function buildReport(project, users, admins = [], at = new Date().toISOString(), scopeIn = null) {
   const nameOf = (e) => users[e]?.name && users[e].name !== e ? users[e].name : e;
+  const allSets = (project?.sets || []).map((s) => ({ id: s.id, name: s.name, only: s.only || null }));
+  const scope = resolveScope(scopeIn, allSets);
+  const inScope = { ...project, sets: (project?.sets || []).filter((s) => scope.sets.includes(s.id)) };
   const tasks = [];
-  for (const [task, label] of TASKS) {
-    const p = forTask(project, task);
+  for (const [task, taskLabel] of TASKS) {
+    if (scope.task !== "both" && scope.task !== task) continue;
+    const setNames = allSets.filter((s) => scope.sets.includes(s.id) && (!s.only || s.only === task)).map((s) => s.name.split("/").pop()).join(", ");
+    const label = `${taskLabel} · ${setNames}`;
+    const p = forTask(inScope, task);
     const by = workloadByPerson(p);
     const people = [...by.entries()].filter(([, w]) => w.annotate.files || w.review.files).map(([email, w]) => ({
       email, name: nameOf(email), annotate: w.annotate, review: w.review, timeLeft: timeLeft(w),
@@ -139,7 +165,15 @@ export function buildReport(project, users, admins = [], at = new Date().toISOSt
     }
     if (files) tasks.push({ task, label, people, files, finished, sec, leftSec });
   }
-  return { at, tasks, admins, users: Object.fromEntries(Object.entries(users).map(([e, u]) => [e, { name: nameOf(e), status: u.status }])) };
+  return { at, tasks, admins, scope, allSets, users: Object.fromEntries(Object.entries(users).map(([e, u]) => [e, { name: nameOf(e), status: u.status }])) };
+}
+
+/** The same report from the admin overview the dashboard already has (users as a list, owners marked admin). */
+export function reportFromOverview(ov, scope, at) {
+  const users = {};
+  for (const u of ov?.users || []) users[u.email] = { name: u.name, status: u.status };
+  const admins = (ov?.users || []).filter((u) => u.role === "admin" && u.status !== "blocked").map((u) => u.email);
+  return buildReport(ov?.project, users, admins, at, scope);
 }
 
 /** Who a job goes to, before the admin's exclusions. */
@@ -207,7 +241,7 @@ function teamProgress(report) {
 }
 
 function projectProgress(report) {
-  return block("Whole project", ["Task", "Files finished", "Audio left", "Audio total"],
+  return block("Overall", ["Work", "Files finished", "Audio left", "Audio total"],
     report.tasks.map((t) => [t.label, `${t.finished} of ${t.files} (${pct(t.finished, t.files)})`, H(t.leftSec), H(t.sec)]));
 }
 
