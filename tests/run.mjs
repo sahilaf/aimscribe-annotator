@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { buildProject, annotatorTag, FOLDER, itemStatus, forTask, myTasks, newerDraft } from "../src/lib/project.js";
 import { parseTranscript, newDoc, checkDoc, docToSRT, docToRTTM, renderMarked, stripMarks, docProperties, speakerList } from "../src/lib/formats.js";
 import { parseWav, wavPeaks, synthWav, wavClip } from "../src/lib/audio.js";
+import { toBangla, isPhoneticChar } from "../src/lib/phonetic.js";
 
 let n = 0;
 const test = (name, fn) => { fn(); n++; console.log("ok", name); };
@@ -237,5 +238,26 @@ test("WAV header and peaks", () => {
   n++;
   console.log("ok WAV clips: valid header, exact samples, clamped to the recording");
 }
+
+test("phonetic Bangla typing: common words, clusters only where Bangla has them", () => {
+  const cases = {
+    ami: "আমি", amar: "আমার", tumi: "তুমি", "kemon": "কেমন", achen: "আছেন", bangladesh: "বাংলাদেশ", bangali: "বাঙালি",
+    jwor: "জ্বর", matha: "মাথা", byotha: "ব্যথা", ekdin: "একদিন", korte: "করতে", dorkar: "দরকার", sordi: "সর্দি",
+    porzonto: "পর্যন্ত", porIkkha: "পরীক্ষা", bacca: "বাচ্চা", Daktar: "ডাক্তার", ThanDa: "ঠান্ডা", hoyeche: "হয়েছে",
+    diye: "দিয়ে", OShudh: "ওষুধ", somosya: "সমস্যা", prothom: "প্রথম", awaj: "আওয়াজ",
+    "ko`i": "কই", koi: "কৈ", "ca^d": "চাঁদ", "du:kho": "দুঃখ", rrth: "র্থ", "500": "৫০০", Ami: "আমি", x: "এক্স",
+  };
+  // the examples shown in the Bangla typing guide (editor/BanglaGuide.tsx)
+  Object.assign(cases, {
+    "matha byotha": "মাথা ব্যথা", kashi: "কাশি", bomi: "বমি", "patla paykhana": "পাতলা পায়খানা", rokto: "রক্ত",
+    presar: "প্রেসার", DayabeTis: "ডায়াবেটিস", "dine tinbar": "দিনে তিনবার", "khabar porer": "খাবার পরের", "sat din": "সাত দিন",
+    peT: "পেট", bhalO: "ভালো", "kemon achen": "কেমন আছেন", somosza: "সমস্যা", dhorrmo: "ধর্ম", bangla: "বাংলা",
+    ko: "ক", kO: "কো", kI: "কী", krri: "কৃ", "t``": "ৎ",
+  });
+  for (const [latin, bn] of Object.entries(cases)) assert.equal(toBangla(latin), bn, latin);
+  assert.equal(isPhoneticChar("k"), true);
+  assert.equal(isPhoneticChar(" "), false);
+  assert.equal(isPhoneticChar("।"), false);
+});
 
 console.log(`\n${n} tests passed`);

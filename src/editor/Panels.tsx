@@ -82,6 +82,7 @@ const KEYS: [string[], string][] = [
   [["Alt", "1…9"], "Speaker S1…S9"], [["Alt", "0"], "Background voice"], [["Alt", "O"], "Toggle overlap"], [["Alt", "U"], "Insert [অস্পষ্ট]"],
   [["Alt", "S"], "Split at the playhead"], [["Alt", "M"], "Merge with next"], [["Alt", "N"], "New segment after this one"], [["Ctrl", "S"], "Save to Drive now"],
   [["Ctrl", "Z"], "Undo (outside the text box)"], [["Ctrl", "⇧", "Z"], "Redo"],
+  [["Ctrl", "M"], "Bangla typing on or off (ami → আমি)"],
 ];
 
 export function KeysDialog() {
@@ -99,6 +100,9 @@ export function KeysDialog() {
       <p className={cn("mt-5 rounded-2xl bg-secondary p-4 text-sm leading-relaxed text-muted-foreground")}>
         On the waveform: drag the orange handles to move a segment’s start or end, tap to jump, drag to pan, pinch or scroll to zoom.
       </p>
+      <Button variant="outline" className="mt-3 w-full" onClick={() => useEditor.setState({ panel: "bangla" })}>
+        How to type Bangla with English letters
+      </Button>
     </Responsive>
   );
 }

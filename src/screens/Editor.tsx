@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   ArrowLeft, BookOpen, Check, CircleAlert, CircleCheck, CloudOff, Download, FileJson, Keyboard, Loader2, MoreHorizontal, NotebookPen, Redo2, RotateCcw,
-  ShieldCheck, Undo2, Users, X, Settings2, Cloud,
+  ShieldCheck, Undo2, Users, X, Settings2, Cloud, Languages,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +14,8 @@ import { TranscriptList, EditorFilters } from "@/editor/TranscriptList";
 import { Inspector, SegmentSheet, insertText } from "@/editor/Inspector";
 import { ChecksDialog, SpeakersDialog, KeysDialog, RestartDialog, useIssues } from "@/editor/Panels";
 import { player } from "@/editor/player";
+import { useBangla, toggleBangla } from "@/editor/bangla";
+import { BanglaGuide } from "@/editor/BanglaGuide";
 import { openGuide } from "@/components/Guide";
 import {
   useEditor, activeSeg, closeEditor, undo, redo, togglePlay, replay, checkAndNext, step, boundaryHere, split, mergeNext, insertAfter,
@@ -111,7 +113,7 @@ function EditorMenu({ desktop }: { desktop: boolean }) {
   const [autoplay, setAutoplay] = useState(prefOn("autoplay"));
   const [tapplay, setTapplay] = useState(prefOn("tapplay"));
   const setPref = (k: string, v: boolean) => localStorage.setItem("aimscribe:" + k, v ? "1" : "0");
-  const panel = (p: "checks" | "speakers" | "keys" | "restart") => useEditor.setState({ panel: p });
+  const panel = (p: "checks" | "speakers" | "keys" | "restart" | "bangla") => useEditor.setState({ panel: p });
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -145,6 +147,7 @@ function EditorMenu({ desktop }: { desktop: boolean }) {
         <DropdownMenuItem onClick={() => saveRemote(true).catch(() => {})}><Cloud /> Save to Drive now</DropdownMenuItem>
         <DropdownMenuItem onClick={() => openGuide()}><BookOpen /> Annotation guide</DropdownMenuItem>
         {desktop && <DropdownMenuItem onClick={() => panel("keys")}><Keyboard /> Keyboard shortcuts</DropdownMenuItem>}
+        <DropdownMenuItem onClick={() => panel("bangla")}><Languages /> Typing Bangla (guide)</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="flex items-center gap-2 font-mono text-[11px] font-normal uppercase tracking-wider text-muted-foreground"><Settings2 className="size-3.5" /> Playback</DropdownMenuLabel>
         <DropdownMenuCheckboxItem checked={autoplay} onCheckedChange={(v) => { setAutoplay(!!v); setPref("autoplay", !!v); }} onSelect={(e) => e.preventDefault()}>Play the next segment automatically</DropdownMenuCheckboxItem>
@@ -158,6 +161,31 @@ function EditorMenu({ desktop }: { desktop: boolean }) {
         <p className="px-2 pt-1.5 pb-1 font-mono text-[10px] text-muted-foreground">Version {__BUILD__}</p>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Bangla typing on or off. The first time it is turned on, the guide opens. */
+function flipBangla() {
+  toggleBangla();
+  if (localStorage.getItem("aimscribe:bangla") === "1" && !localStorage.getItem("aimscribe:bangla-guide")) {
+    localStorage.setItem("aimscribe:bangla-guide", "1");
+    useEditor.setState({ panel: "bangla" });
+  }
+}
+
+/** Bangla typing on an English keyboard (editor/bangla.ts). */
+function BanglaToggle() {
+  const on = useBangla();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant={on ? "default" : "ghost"} size="icon" onClick={flipBangla} aria-pressed={on}
+          aria-label={on ? "Bangla typing on" : "Bangla typing off"} className="font-semibold">
+          {on ? "অ" : "A"}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{on ? "Typing Bangla: ami → আমি" : "Type Bangla with English letters"} (Ctrl+M)</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -185,6 +213,7 @@ function Header({ desktop }: { desktop: boolean }) {
         </div>
       )}
       <div className="flex-1" />
+      <BanglaToggle />
       <SaveStatus compact={!desktop} />
       {desktop ? (
         <>
@@ -241,6 +270,7 @@ function useShortcuts() {
       const take = () => { e.preventDefault(); e.stopPropagation(); };
       const a = activeSeg();
       if (mod && k === "Space") { take(); return togglePlay(); }
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && k === "KeyM") { take(); return flipBangla(); }
       if (k === "Escape") { take(); return replay(); }
       if (mod && k === "Enter") { take(); return checkAndNext(); }
       if (mod && k === "ArrowDown") { take(); return step(1); }
@@ -302,7 +332,7 @@ export function Editor() {
           </div>
           <TransportRow />
         </footer>
-        <ChecksDialog /><SpeakersDialog /><KeysDialog /><RestartDialog />
+        <ChecksDialog /><SpeakersDialog /><KeysDialog /><RestartDialog /><BanglaGuide />
       </div>
     );
   }
@@ -321,7 +351,7 @@ export function Editor() {
       </main>
       <PillPlayer />
       <SegmentSheet />
-      <ChecksDialog /><SpeakersDialog /><RestartDialog />
+      <ChecksDialog /><SpeakersDialog /><RestartDialog /><BanglaGuide />
     </div>
   );
 }

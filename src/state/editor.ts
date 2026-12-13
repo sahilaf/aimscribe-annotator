@@ -46,7 +46,7 @@ export interface EditorState {
   loop: boolean;
   scrollTick: number; // bumps when the active row should scroll into view
   focusTick: number; // bumps when the active row's text box should take focus
-  panel: null | "sheet" | "checks" | "speakers" | "keys" | "restart";
+  panel: null | "sheet" | "checks" | "speakers" | "keys" | "restart" | "bangla";
   /** A machine draft newer than this annotation (the pre-clean was run again after it was started). */
   newer: Source | null;
 }

@@ -13,13 +13,13 @@ export function Responsive({ open, onOpenChange, eyebrow, title, description, ch
   if (desktop) {
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className={cn("max-h-[86dvh] gap-0 overflow-hidden rounded-3xl p-0", wide ? "sm:max-w-2xl" : "sm:max-w-lg")}>
-          <DialogHeader className="px-6 pt-6 pb-4">
+        <DialogContent className={cn("flex max-h-[86dvh] flex-col gap-0 overflow-hidden rounded-3xl p-0", wide ? "sm:max-w-2xl" : "sm:max-w-lg")}>
+          <DialogHeader className="shrink-0 px-6 pt-6 pb-4">
             {eyebrow && <MonoLabel>{eyebrow}</MonoLabel>}
             <DialogTitle className="text-xl tracking-tight">{title}</DialogTitle>
             {description ? <DialogDescription>{description}</DialogDescription> : <DialogDescription className="sr-only">{String(title)}</DialogDescription>}
           </DialogHeader>
-          <div className="overflow-y-auto px-6 pb-6">{children}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">{children}</div>
         </DialogContent>
       </Dialog>
     );
