@@ -5,6 +5,7 @@ import { parseTranscript, newDoc, checkDoc, docToSRT, docToRTTM, renderMarked, s
 import { parseWav, wavPeaks, synthWav, wavClip } from "../src/lib/audio.js";
 import { toBangla, isPhoneticChar } from "../src/lib/phonetic.js";
 import { defaultMail, buildReport, reportFromOverview, recipientsOf, renderMail, isDue, nextAt, fmtWhen, toLocalInput, fromLocalInput, checkJob } from "../src/lib/mail.js";
+import { naturalCompare } from "../src/lib/util.js";
 import { workloadByPerson, myWorkload, shareDone, timeLeft } from "../src/lib/workload.js";
 
 let n = 0;
@@ -349,6 +350,17 @@ test("progress mails: recipients, text, schedule", () => {
   assert.equal(nextAt({ ...toAnn, repeat: "daily" }, at + 3 * 864e5 + 5), "2026-12-19T06:01:00.000Z", "skips missed days");
   assert.equal(checkJob({ ...toAnn, subject: " " }), "Add a subject");
   assert.equal(checkJob(toAnn), "");
+});
+
+test("natural sort: same order as Intl numeric, and fast", () => {
+  const col = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const names = ["T10", "T2", "t1", "T001", "G05", "G5a", "G05__nadia", "G05__karim-2", "benchmark_v1", "benchmark_v1/clips",
+    "train_set", "Test_Set", "a", "", "x9y10", "x9y9", "Nadia Islam", "karim ahmed", "S1", "S12", "S3", "dev_set", "2026-12-15", "2026-1-5"];
+  const sign = (x) => Math.sign(x);
+  for (const a of names) for (const b of names) assert.equal(sign(naturalCompare(a, b)), sign(col.compare(a, b)), `${a} vs ${b}`);
+  const many = Array.from({ length: 3000 }, (_, i) => `T${(i * 7919) % 3000}`);
+  const t = performance.now(); many.sort(naturalCompare);
+  assert.ok(performance.now() - t < 20, `sorting 3000 names took ${(performance.now() - t).toFixed(1)} ms`);
 });
 
 console.log(`\n${n} tests passed`);

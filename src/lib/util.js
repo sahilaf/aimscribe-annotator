@@ -73,7 +73,32 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
-export const naturalCompare = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+// "T2" before "T10", case ignored. Hand-written on purpose: localeCompare with options builds a new
+// collator on every call (about 30x slower), and the Worker sorts every file of the project within
+// Cloudflare's 10 ms CPU limit per request.
+const isDigit = (c) => c >= 48 && c <= 57;
+const fold = (c) => (c >= 65 && c <= 90 ? c + 32 : c);
+export function naturalCompare(a, b) {
+  a = String(a ?? ""); b = String(b ?? "");
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    const ca = a.charCodeAt(i), cb = b.charCodeAt(j);
+    if (isDigit(ca) && isDigit(cb)) {
+      while (a.charCodeAt(i) === 48 && isDigit(a.charCodeAt(i + 1))) i++; // leading zeros: 007 = 7
+      while (b.charCodeAt(j) === 48 && isDigit(b.charCodeAt(j + 1))) j++;
+      let ei = i, ej = j;
+      while (ei < a.length && isDigit(a.charCodeAt(ei))) ei++;
+      while (ej < b.length && isDigit(b.charCodeAt(ej))) ej++;
+      if (ei - i !== ej - j) return ei - i - (ej - j); // more digits = bigger number
+      for (; i < ei; i++, j++) { const d = a.charCodeAt(i) - b.charCodeAt(j); if (d) return d; }
+      continue;
+    }
+    const d = fold(ca) - fold(cb);
+    if (d) return d;
+    i++; j++;
+  }
+  return (a.length - i) - (b.length - j);
+}
 
 /** Drive folder link or bare id -> id. Accepts drive.google.com/drive/folders/ID, ?id=ID, /u/0/... */
 export function folderIdFrom(input) {

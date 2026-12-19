@@ -7,7 +7,7 @@
 // progress blocks become tables in the HTML part and aligned lines in the text part.
 import { forTask } from "./project.js";
 import { workloadByPerson, timeLeft } from "./workload.js";
-import { fmtHours } from "./util.js";
+import { fmtHours, naturalCompare } from "./util.js";
 
 /** Bangladesh time has no daylight saving: always UTC+6. */
 export const TZ_OFFSET_MIN = 6 * 60;
@@ -154,7 +154,7 @@ export function buildReport(project, users, admins = [], at = new Date().toISOSt
     const by = workloadByPerson(p);
     const people = [...by.entries()].filter(([, w]) => w.annotate.files || w.review.files).map(([email, w]) => ({
       email, name: nameOf(email), annotate: w.annotate, review: w.review, timeLeft: timeLeft(w),
-    })).sort((a, b) => b.annotate.leftSec - a.annotate.leftSec || a.name.localeCompare(b.name));
+    })).sort((a, b) => b.annotate.leftSec - a.annotate.leftSec || naturalCompare(a.name, b.name));
     let files = 0, finished = 0, sec = 0, leftSec = 0;
     for (const s of p.sets) for (const it of s.items) {
       files++;
@@ -186,7 +186,7 @@ export function audienceOf(job, report, mail) {
     if (!p.annotate.files && !p.review.files) continue;
     seen.set(p.email, { email: p.email, name: p.name });
   }
-  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...seen.values()].sort((a, b) => naturalCompare(a.name, b.name));
 }
 
 export const recipientsOf = (job, report, mail) => audienceOf(job, report, mail).filter((r) => !(job.exclude || []).includes(r.email));
