@@ -4,7 +4,7 @@
 import type { Drive, Entry } from "./drive";
 import type { Env } from "./env";
 import { DEMO_FOLDERS } from "./fake-drive";
-import { buildProject, FOLDER, SHORTCUT, SKIP_DIRS, isPrivate, OUTPUT_DIR } from "../src/lib/project.js";
+import { attachTags, buildProject, FOLDER, SHORTCUT, SKIP_DIRS, isPrivate, OUTPUT_DIR } from "../src/lib/project.js";
 
 export type Role = "annotator" | "reviewer" | "admin";
 export type Status = "pending" | "active" | "blocked";
@@ -19,6 +19,8 @@ export interface State {
   folders: Root[];
   users: Record<string, User>;
   assignments: Record<string, Assignment[]>; // item key "<setFolderId>/<ID>" -> who works on it
+  /** Set folder id -> the Drive folder with its suggested-tag files (admin's Tags tab). */
+  tags?: Record<string, { id: string; name: string; driveId?: string | null }>;
 }
 
 const STATE_NAME = "aimscribe-annotator-state.json";
@@ -71,8 +73,8 @@ const INDEX_TTL = 30e3;
 export function invalidateIndex() { index = null; }
 
 /** Walk the set folders (one request per level) and match audio, drafts and outputs. */
-export async function getIndex(drive: Drive, roots: Root[], fresh = false): Promise<Indexed> {
-  const rootsKey = roots.map((r) => `${r.id}:${r.task || ""}`).join(",");
+export async function getIndex(drive: Drive, { folders: roots, tags = {} }: Pick<State, "folders" | "tags">, fresh = false): Promise<Indexed> {
+  const rootsKey = roots.map((r) => `${r.id}:${r.task || ""}`).join(",") + JSON.stringify(tags);
   if (!fresh && index && index.rootsKey === rootsKey && Date.now() - index.at < INDEX_TTL) return index;
   const entries: Entry[] = [];
   const seen = new Set(roots.map((r) => r.id));
@@ -100,6 +102,13 @@ export async function getIndex(drive: Drive, roots: Root[], fresh = false): Prom
   const sizes = new Map(entries.filter((e) => !e.viaShortcut && e.size).map((e) => [e.id, e.size]));
   for (const e of entries) if (e.viaShortcut && sizes.has(e.id)) e.size = sizes.get(e.id);
   const project = buildProject(entries, roots);
+  for (const set of project.sets) {
+    const t = tags[set.id];
+    if (!t) continue;
+    const kids = await drive.children([t.id], t.driveId).catch(() => [] as Entry[]); // folder gone: the tab shows no files
+    attachTags(set, kids);
+    entries.push(...kids);
+  }
   // who last saved each output (all saves go through the owner's account, so the app records the person)
   const byId = new Map(entries.map((e) => [e.id, e]));
   const idx: Indexed = { project, items: new Map(), files: new Map(), outputFolders: new Map(), sets: new Map(), at: Date.now(), rootsKey };
@@ -114,7 +123,7 @@ export async function getIndex(drive: Drive, roots: Root[], fresh = false): Prom
       idx.items.set(it.key, it);
       share(it.audio.fileId, it, "audio");
       for (const s of it.sources) share(s.fileId, it, "source");
-      for (const o of [...it.outputs, ...it.diarOutputs]) {
+      for (const o of [...it.outputs, ...it.diarOutputs, ...(it.tagOutput ? [it.tagOutput] : [])]) {
         o.lastBy = byId.get(o.fileId)?.properties?.lastby || "";
         idx.files.set(o.fileId, { item: it, kind: "output", output: o });
       }

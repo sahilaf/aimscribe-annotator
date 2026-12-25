@@ -11,7 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { TimelineCanvas, LaneLabels } from "@/editor/TimelineView";
 import { TransportRow, PillPlayer } from "@/editor/PlayerBar";
 import { TranscriptList, EditorFilters } from "@/editor/TranscriptList";
-import { Inspector, SegmentSheet, insertText } from "@/editor/Inspector";
+import { Inspector, SegmentSheet, insertTag, insertText } from "@/editor/Inspector";
 import { ChecksDialog, SpeakersDialog, KeysDialog, RestartDialog, useIssues } from "@/editor/Panels";
 import { player } from "@/editor/player";
 import { useBangla, toggleBangla } from "@/editor/bangla";
@@ -24,7 +24,7 @@ import {
 import { prompt } from "@/state/dialogs";
 import { useSession } from "@/state/session";
 import { setNotes } from "@/state/editor";
-import { docToSRT, BACKGROUND, UNSURE } from "@/lib/formats.js";
+import { docToSRT, BACKGROUND, UNSURE, CLINICAL_TAGS } from "@/lib/formats.js";
 import { fmtAgo, fmtTime } from "@/lib/util.js";
 import { useDesktop } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
@@ -83,6 +83,12 @@ export function PrimaryAction({ compact = false }: { compact?: boolean }) {
   const status = useEditor((s) => s.doc?.status);
   const mode = useEditor((s) => s.mode);
   const isAdmin = useSession((s) => !!s.me?.isAdmin);
+  const tags = useEditor((s) => !!s.item?.tagReview);
+  if (tags) { // suggested tags: nobody to return them to
+    return status === "reviewed"
+      ? <Button variant="outline" className={cn(compact ? "h-9" : "h-10")} onClick={reopen}>Reopen</Button>
+      : <Button variant="ink" className={cn(compact ? "h-9" : "h-10 px-5")} onClick={() => review("reviewed")}><ShieldCheck /> Accept tags</Button>;
+  }
   // An admin can approve a file they corrected themselves (the project lead is often the only reviewer).
   if (mode === "own" && isAdmin && status === "done") {
     return (
@@ -109,6 +115,7 @@ function EditorMenu({ desktop }: { desktop: boolean }) {
   const status = useEditor((s) => s.doc?.status);
   const isAdmin = useSession((s) => !!s.me?.isAdmin);
   const item = useEditor((s) => s.item);
+  const tags = !!item?.tagReview;
   const outputName = useEditor((s) => s.outputName);
   const [autoplay, setAutoplay] = useState(prefOn("autoplay"));
   const [tapplay, setTapplay] = useState(prefOn("tapplay"));
@@ -122,7 +129,10 @@ function EditorMenu({ desktop }: { desktop: boolean }) {
       <DropdownMenuContent align="end" className="w-64 rounded-2xl p-1.5">
         {!desktop && (
           <>
-            {mode === "review" ? (
+            {tags ? (
+              status === "reviewed" ? <DropdownMenuItem onClick={reopen}><RotateCcw /> Reopen</DropdownMenuItem>
+                : <DropdownMenuItem onClick={() => review("reviewed")}><ShieldCheck /> Accept tags</DropdownMenuItem>
+            ) : mode === "review" ? (
               <>
                 <DropdownMenuItem onClick={() => review("reviewed")}><ShieldCheck /> Accept</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => review("returned")}><RotateCcw /> Return with a note</DropdownMenuItem>
@@ -198,7 +208,7 @@ function Header({ desktop }: { desktop: boolean }) {
   const canUndo = useEditor((s) => s.past.length > 0);
   const canRedo = useEditor((s) => s.future.length > 0);
   const back = () => (history.state?.editor ? history.back() : closeEditor());
-  const sub = mode === "review" ? `reviewing ${ownerName}` : doc?.source;
+  const sub = item?.tagReview ? "checking suggested tags" : mode === "review" ? `reviewing ${ownerName}` : doc?.source;
   return (
     <header className={cn("relative z-10 flex shrink-0 items-center gap-2 border-b bg-background/85 backdrop-blur-md", desktop ? "h-16 px-4" : "h-14 px-2 pt-[env(safe-area-inset-top)]")}>
       <Button variant="ghost" size="icon" onClick={back} aria-label="Back to files"><ArrowLeft /></Button>
@@ -288,6 +298,8 @@ function useShortcuts() {
         if (k === "KeyN") { take(); return insertAfter(a?.id ?? null); }
         if (k === "KeyO" && a) { take(); return toggleOverlap(a.id); }
         if (k === "KeyU") { take(); return insertText("[অস্পষ্ট]"); }
+        const tag = CLINICAL_TAGS.find((t) => k === `Key${t.key}`);
+        if (tag) { take(); return insertTag(tag.name); }
         if (k === "Digit0" && a) { take(); return setSpeaker(a.id, BACKGROUND); }
         const d = k.match(/^Digit([1-9])$/);
         if (d && a) {

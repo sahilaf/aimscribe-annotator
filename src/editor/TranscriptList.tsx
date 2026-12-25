@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useEditor, setActive, setText, toggleChecked, setSpeaker, visibleSegs, playSeg, replay, setFilter, insertAfter, type Filter } from "@/state/editor";
-import { renderMarked, stripMarks, hasFlags, BACKGROUND, UNSURE } from "@/lib/formats.js";
+import { renderMarked, stripMarks, hasFlags, tagsIn, CLINICAL_TAGS, BACKGROUND, UNSURE } from "@/lib/formats.js";
 import { fmtTime } from "@/lib/util.js";
 import { speakerColor } from "./colors";
 import { useLanes } from "./TimelineView";
@@ -39,10 +39,23 @@ function caretFromPoint(root: HTMLElement, x: number, y: number): number | null 
 export function EditorFilters({ className }: { className?: string }) {
   const filter = useEditor((s) => s.filter);
   const segs = useEditor((s) => s.segs);
+  const tagReview = useEditor((s) => !!s.item?.tagReview);
+  const tagCounts = useMemo(() => {
+    if (!tagReview) return null;
+    const by: Record<string, number> = {};
+    let segsWith = 0;
+    for (const s of segs) {
+      const t = tagsIn(s.text);
+      if (t.length) segsWith++;
+      for (const x of t) by[x.name] = (by[x.name] || 0) + 1;
+    }
+    return { by, segsWith };
+  }, [segs, tagReview]);
   const counts = useMemo(() => ({ all: segs.length, unchecked: segs.filter((s) => !s.checked).length, flagged: segs.filter(hasFlags).length }), [segs]);
   const done = segs.length - counts.unchecked;
   return (
-    <div className={cn("flex items-center gap-3", className)}>
+    <div className={className}>
+    <div className="flex items-center gap-3">
       <ToggleGroup type="single" spacing={1} value={filter} onValueChange={(v) => v && setFilter(v as Filter)}>
         {([["all", "All"], ["unchecked", "To check"], ["flagged", "Flagged"]] as const).map(([k, label]) => (
           <ToggleGroupItem key={k} value={k}
@@ -57,6 +70,20 @@ export function EditorFilters({ className }: { className?: string }) {
         </div>
         <span className="font-mono text-xs text-muted-foreground tabular">{done}/{segs.length}</span>
       </div>
+    </div>
+    {tagCounts && (
+      <ToggleGroup type="single" spacing={1.5} value={filter} onValueChange={(v) => setFilter((v || "all") as Filter)}
+        className="mt-2 flex w-full flex-wrap justify-start" aria-label="Show segments with a tag">
+        {([["tagged", "With tags", tagCounts.segsWith], ...[{ name: "ওষুধ", label: "Medicine" }, ...CLINICAL_TAGS]
+          .map((t) => [`tag:${t.name}`, t.label, tagCounts.by[t.name] || 0])] as [string, string, number][]).map(([k, label, n]) => (
+          <ToggleGroupItem key={k} value={k} disabled={!n && filter !== k}
+            className="h-7 rounded-full border bg-card px-2.5 text-[12px] data-[state=on]:border-ink data-[state=on]:bg-ink data-[state=on]:text-ink-foreground">
+            {k !== "tagged" && <i className="tg-dot size-2 rounded-full" data-tag={k.slice(4)} />}
+            {label} <span className="font-mono text-[11px] opacity-60">{n}</span>
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+    )}
     </div>
   );
 }

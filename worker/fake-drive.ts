@@ -3,6 +3,7 @@
 import type { Drive, Entry } from "./drive";
 import { DriveError } from "./drive";
 import { DEMO_DATA } from "../src/lib/demo.js";
+import { newDoc, parseTranscript } from "../src/lib/formats.js";
 import { synthWav } from "../src/lib/audio.js";
 
 const FOLDER = "application/vnd.google-apps.folder";
@@ -46,6 +47,18 @@ function seed() {
         add(`${sid}-a-${base}`, `${base}.json`, `${sid}-ann`, { text: d.pre });
       }
     }
+  }
+  // tagged copies of G01 and G02 (scripts/annotation/word_tags.py), in a folder outside the set:
+  // link it in the Tags tab with its id, demo-word-tags
+  add("demo-word-tags", "tagged", "root", {}, FOLDER);
+  const say = ["<লক্ষণ>কাশি</লক্ষণ> আছে, <নেগেশন><লক্ষণ>জ্বর</লক্ষণ> নেই</নেগেশন>", "<ওষুধ=Napa>নাপা</ওষুধ> <ডোজ>দিনে দুইবার</ডোজ> খাবেন", "একটা <টেস্ট>এক্সরে</টেস্ট> করাবেন, <রোগ>নিউমোনিয়া</রোগ> কিনা দেখি"];
+  for (const [base, d] of [["G01", drafts[0]], ["G02", drafts[1]]] as const) {
+    const p = parseTranscript(d.text, "x.json") as { segments: { text: string }[]; speakers: object };
+    const plain = (t: string) => t.replace(/<[^>]*>/g, "");
+    const segments = p.segments.map((s, i) => (say[i] ? { ...s, text: say[i], draft: plain(say[i]) } : s));
+    const doc = newDoc({ audio: { base, name: `${base}.wav`, fileId: `demo-test_set-w-${base}` }, sourceLabel: "suggested tags", segments,
+      speakers: p.speakers, user: { email: "", name: "Word-list tags (not checked)" } } as any);
+    add(`demo-word-tags-${base}`, `${base}__word-tags.json`, "demo-word-tags", { text: JSON.stringify(doc) });
   }
   // diarization_set, as on the real Drive: shortcuts to every recording above, copies of their drafts,
   // and its own diarization/ output folder (created on first save)

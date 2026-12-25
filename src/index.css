@@ -161,6 +161,16 @@
 .dark .mk-blue { background: oklch(0.33 0.06 250 / 0.7); color: oklch(0.85 0.07 250); }
 .dark .mk-orange { background: oklch(0.36 0.07 60 / 0.7); color: oklch(0.88 0.1 65); }
 .tg { color: var(--primary); font-size: 0.86em; }
+/* one colour per kind of tag; the tag's name is always shown beside it */
+[data-tag="ওষুধ"] { --tag: oklch(0.55 0.17 260); }
+[data-tag="ডোজ"] { --tag: oklch(0.52 0.18 310); }
+[data-tag="নেগেশন"] { --tag: oklch(0.55 0.2 25); }
+[data-tag="লক্ষণ"] { --tag: oklch(0.53 0.11 195); }
+[data-tag="রোগ"] { --tag: oklch(0.52 0.11 75); }
+[data-tag="টেস্ট"] { --tag: oklch(0.5 0.13 145); }
+.dark [data-tag] { filter: brightness(1.45); }
+.tg[data-tag] { color: var(--tag, var(--primary)); }
+.tg-dot { background: var(--tag, var(--muted-foreground)); }
 
 /* The transcript text: a little larger for Bangla, comfortable line height */
 .transcript-text {

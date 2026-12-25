@@ -3,13 +3,14 @@
 // docs/02 (transcription rules) and docs/09 (what the pre-clean marks mean) in the main repository.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { create } from "zustand";
-import { ArrowLeft, AudioLines, BookOpen, Check, Ear, Headphones, Move, Pill, ShieldCheck, Users, X } from "lucide-react";
+import { ArrowLeft, AudioLines, BookOpen, Check, CircleAlert, Ear, Headphones, Move, Pill, ShieldCheck, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { MonoLabel } from "@/components/bits";
+import { CLINICAL_TAGS } from "@/lib/formats.js";
 import { cn } from "@/lib/utils";
 
-export const GUIDE_VERSION = "Guide 1.1 · drafts pre-cleaned with rules PC-1.2";
+export const GUIDE_VERSION = "Guide 1.2 · drafts pre-cleaned with rules PC-1.2";
 
 export const useGuide = create<{ open: boolean; section: string | null }>(() => ({ open: false, section: null }));
 export const openGuide = (section: string | null = null) => useGuide.setState({ open: true, section });
@@ -23,6 +24,7 @@ const SECTIONS: [string, string][] = [
   ["english", "English words"],
   ["drugs", "Medicine names"],
   ["numbers", "Numbers and doses"],
+  ["clinical", "Clinical tags"],
   ["speakers", "Speakers and segments"],
   ["tags", "Tags"],
   ["diarization", "Diarization tasks"],
@@ -74,6 +76,9 @@ function Ex({ good, bad, note }: { good: ReactNode; bad?: ReactNode; note?: Reac
 }
 
 const Tag = ({ children }: { children: ReactNode }) => <span className="tg font-mono">{children}</span>;
+
+/** Words inside a paired tag, as they look in the text. */
+const In = ({ tag, children }: { tag: string; children: ReactNode }) => <><Tag>&lt;{tag}&gt;</Tag>{children}<Tag>&lt;/{tag.split("=")[0]}&gt;</Tag></>;
 
 function Steps({ items }: { items: { icon: ReactNode; title: string; body: ReactNode }[] }) {
   return (
@@ -264,6 +269,43 @@ export function GuidePage() {
                 ]} />
               </Section>
 
+              <Section id="clinical" title="Clinical tags: dose, negation, symptom, disease, test"
+                lead="Doctors add these on test-set files, after the words are correct. They decide what counts as a dangerous mistake when a recogniser is scored. If you were not asked to add them, leave them out.">
+                <div className="rounded-2xl border bg-card p-5">
+                  <p className="text-[15px]">Open the corrected transcript, not the machine draft: choose <b>Review …’s annotation</b> to add tags to that file, or, for
+                    your own separate copy, set <b>Start from</b> to the annotator’s version. Then select the words and press the tag’s button or its key.
+                    Tags mark words; they never change them.</p>
+                  <p className="mt-3 text-lg leading-loose">
+                    <In tag="ওষুধ=Napa">নাপা</In> <In tag="ডোজ">পাঁচশো এমজি একটা করে দিনে দুইবার</In> খাবেন।
+                  </p>
+                  <div className="mt-4 flex items-start gap-3 rounded-xl bg-warning/10 px-4 py-3 text-sm">
+                    <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
+                    <p><b>All or none.</b> Once a file has one <Tag>&lt;ডোজ&gt;</Tag>, only tagged doses are scored in it, and the same holds
+                      for <Tag>&lt;নেগেশন&gt;</Tag>. If you start one of these in a file, tag every one in that file, by every speaker.</p>
+                  </div>
+                </div>
+                <div className="mt-4">
+                  <Rules rows={[
+                    { topic: "Dose", rule: <>How much or how often to take a medicine: the number with its unit, form or times a day (<Kbd>Alt</Kbd> <Kbd>D</Kbd>). Tag the whole phrase; the medicine’s name stays outside.</>,
+                      ex: <span className="grid gap-1.5"><Ex good={<In tag="ডোজ">এক চামচ করে তিন বেলা</In>} /><Ex good={<><In tag="ওষুধ=Seclo">সেকলো</In> <In tag="ডোজ">টোয়েন্টি</In></>} note="a strength with no unit" /></span>,
+                      why: "Not doses: how many days (সাত দিন), ages, pressure and sugar readings, test values." },
+                    { topic: "Negation", rule: <>Anything denied or forbidden: না, নাই, নেই, নি, নয়, <b>together with what it denies</b> (<Kbd>Alt</Kbd> <Kbd>G</Kbd>). A reply that is only না counts too.</>,
+                      ex: <span className="grid gap-1.5"><Ex good={<><In tag="নেগেশন">জ্বর নেই</In>, কাশি আছে</>} bad="জ্বর <নেগেশন>নেই</নেগেশন>" /><Ex good={<In tag="নেগেশন">এটা আর খাবেন না</In>} /></span>,
+                      why: "Losing one “no” reverses the meaning. Leave out the না that only asks “right?”, as in খাচ্ছেন তো, না?" },
+                    { topic: "Symptom", rule: <>What the patient feels or has noticed: asked about, present or denied, whoever says it (<Kbd>Alt</Kbd> <Kbd>L</Kbd>). Only the symptom’s own words, with their endings.</>,
+                      ex: <span className="grid gap-1.5"><Ex good={<><In tag="লক্ষণ">মাথা ব্যথা</In> আর <In tag="লক্ষণ">বমি</In> হয়</>} /><Ex good={<In tag="নেগেশন"><In tag="লক্ষণ">জ্বর</In> নেই</In>} note="a symptom inside a negation" /></span>,
+                      why: "One tag for each symptom, so each can be counted as heard or missed." },
+                    { topic: "Disease", rule: <>A named illness or condition the patient has, had or may have, in the family too, whoever says it (<Kbd>Alt</Kbd> <Kbd>R</Kbd>). Everyday names count.</>,
+                      ex: <span className="grid gap-1.5"><Ex good={<><In tag="রোগ">ডায়াবেটিস</In> আছে, <In tag="রোগ">গ্যাস্ট্রিকের</In> সমস্যাও</>} /><Ex good={<><In tag="রোগ">প্রেসার</In> আছে</>} note="high blood pressure, the illness" /><Ex good="প্রেসার মাপেন" note="a measurement: no tag" /></span>,
+                      why: "Symptom or disease, never both: if the patient feels it (জ্বর, কাশি, ব্যথা) it is a symptom; if it is the name of the illness behind it (টাইফয়েড, হাঁপানি) it is a disease." },
+                    { topic: "Test", rule: <>The name of a lab test, scan or other investigation (<Kbd>Alt</Kbd> <Kbd>T</Kbd>). Leave its result outside.</>,
+                      ex: <Ex good={<><In tag="টেস্ট">ক্রিয়েটিনিন</In> এক দশমিক দুই</>} />,
+                      why: "Results are numbers, and all numbers are already scored." },
+                    { topic: "Tags in tags", rule: "One tag may sit inside another, but two may not cross. A tag starts and ends in the same segment; if a phrase runs over two segments, tag each part.", why: "The checks flag tags that cross, are empty, misspelt or not closed." },
+                  ]} />
+                </div>
+              </Section>
+
               <Section id="speakers" title="Speakers and segments">
                 <Rules rows={[
                   { topic: "New segment", rule: "At every change of speaker, and at pauses longer than about one second. No segment over 30 seconds.", why: "The recogniser reads at most 30 s at a time. The checks flag longer segments." },
@@ -282,6 +324,7 @@ export function GuidePage() {
                   {[
                     [<Tag key="1">&lt;ওষুধ=Name&gt;…&lt;/ওষুধ&gt;</Tag>, "A medicine: Bangla as said, drug-list name after =."],
                     [<Tag key="2">&lt;নাম&gt;…&lt;/নাম&gt;</Tag>, "A person's name or other personal detail (address, phone number), written as said. Masked automatically before anything is shared."],
+                    ...CLINICAL_TAGS.map((t) => [<Tag key={t.name}>&lt;{t.name}&gt;…&lt;/{t.name}&gt;</Tag>, `${t.label}. Only if you were asked to add clinical tags.`]),
                     [<Tag key="3">[অস্পষ্ট]</Tag>, "Speech you cannot make out after three listens."],
                     [<Tag key="4">[missed speech?]</Tag>, "Added by the script; resolve it, never leave it in."],
                   ].map(([t, d], i) => (
@@ -290,7 +333,7 @@ export function GuidePage() {
                     </div>
                   ))}
                 </div>
-                <p className="mt-4 text-sm text-muted-foreground">Every tag you open must be closed. The checks flag unclosed tags.</p>
+                <p className="mt-4 text-sm text-muted-foreground">Use the Insert buttons so tags are spelled right. Every tag you open must be closed; the checks flag broken ones.</p>
               </Section>
 
               <Section id="diarization" title="Diarization tasks"
@@ -323,6 +366,7 @@ export function GuidePage() {
                     "No [missed speech?] left; every red “timing” segment fixed",
                     "Every medicine tagged, with a drug-list name after =",
                     "Every name tagged <নাম>",
+                    "Doctors adding clinical tags: every dose and every negation in the file tagged, not only some",
                     "Each speaker has a role; background voices are পটভূমি with no text",
                   ].map((t) => (
                     <li key={t} className="flex items-start gap-3 rounded-xl border bg-card px-4 py-3 text-[15px]">

@@ -1,7 +1,7 @@
 // Tests for the pure modules. Run from the repo root:  npm test (in annotator/)
 import assert from "node:assert/strict";
-import { buildProject, annotatorTag, FOLDER, itemStatus, forTask, myTasks, newerDraft } from "../src/lib/project.js";
-import { parseTranscript, newDoc, checkDoc, docToSRT, docToRTTM, renderMarked, stripMarks, docProperties, speakerList } from "../src/lib/formats.js";
+import { attachTags, buildProject, annotatorTag, FOLDER, itemStatus, forTask, myTasks, newerDraft } from "../src/lib/project.js";
+import { parseTranscript, newDoc, checkDoc, docToSRT, docToRTTM, renderMarked, stripMarks, docProperties, speakerList, CLINICAL_TAGS, tagsIn, removeTag } from "../src/lib/formats.js";
 import { parseWav, wavPeaks, synthWav, wavClip } from "../src/lib/audio.js";
 import { toBangla, isPhoneticChar } from "../src/lib/phonetic.js";
 import { defaultMail, buildReport, reportFromOverview, recipientsOf, renderMail, isDue, nextAt, fmtWhen, toLocalInput, fromLocalInput, checkJob } from "../src/lib/mail.js";
@@ -187,6 +187,65 @@ test("checks catch Latin, digits, missed speech, unassigned speaker, long and em
   assert.match(by(6), /Bangla script inside the tag/);
 });
 
+test("clinical tags: nested is fine; crossed, empty, unclosed, stray and misspelt are errors", () => {
+  const errors = (text) => checkDoc({ segments: [{ start: 0, end: 5, speaker: "S1", text, checked: true }] }).map((x) => x.msg);
+  assert.deepEqual(CLINICAL_TAGS.map((t) => t.name), ["ডোজ", "নেগেশন", "লক্ষণ", "রোগ", "টেস্ট"]); // the names clinical_score.py reads
+  assert.equal(new Set(CLINICAL_TAGS.map((t) => t.key)).size, CLINICAL_TAGS.length);
+  for (const good of [
+    "<ওষুধ=Napa Extra>নাপা এক্সট্রা</ওষুধ> <ডোজ>পাঁচশো এমজি দিনে দুইবার</ডোজ>",
+    "<নেগেশন><লক্ষণ>জ্বর</লক্ষণ> নেই</নেগেশন>, <লক্ষণ>কাশি</লক্ষণ> আছে",
+    "<নেগেশন><নাম>রহিম</নাম> <ওষুধ=Napa>নাপা</ওষুধ> খায় না</নেগেশন>",
+    "<টেস্ট>সিবিসি</টেস্ট> করাবেন [অস্পষ্ট]",
+    "<নেগেশন><রোগ>ডায়াবেটিস</রোগ> নাই</নেগেশন>, <রোগ>প্রেসার</রোগ> আছে",
+  ]) assert.deepEqual(errors(good), [], good);
+  for (const [bad, want] of [
+    ["<ডোজ>দুইবার", /<ডোজ> is not closed/],
+    ["দুইবার</ডোজ>", /<\/ডোজ> has no opening tag/],
+    ["<নেগেশন>জ্বর <লক্ষণ>নেই</নেগেশন> কাশি</লক্ষণ>", /cross/],
+    ["<টেস্ট> </টেস্ট> করাবেন", /no words/],
+    ["<ডোয>দুইবার</ডোয>", /unknown tag/],
+    ["<ডোজ দুইবার</ডোজ>", /unknown tag/],
+    ["<ডোজ=দুই>দুইবার</ডোজ>", /unknown tag/],
+    ["<ওষুধ>নাপা</ওষুধ>", /drug-list name/],
+    ["<ওষুধ= >নাপা</ওষুধ>", /drug-list name/],
+    ["<নাম>রহিম", /<নাম> is not closed/],
+  ]) assert.match(errors(bad).join(" | "), want, bad);
+});
+
+test("clinical tags show as chips, and diarization hints drop them", () => {
+  const text = "<নেগেশন><লক্ষণ>জ্বর</লক্ষণ> নেই</নেগেশন>";
+  const html = renderMarked(text);
+  assert.equal(html.match(/<span class="tg" data-tag="[^"]+">/g).length, 4);
+  assert.equal(html.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">"), text, "same characters, so a click lands right");
+  const d = newDoc({ audio, sourceLabel: "x", user, speakers: {}, task: "diarization", segments: [{ start: 0, end: 1, speaker: "S1", text }] });
+  assert.equal(d.segments[0].text, "জ্বর নেই");
+});
+
+test("tags of a segment: listed in order, one removed without its words", () => {
+  const text = "<নেগেশন><লক্ষণ>জ্বর</লক্ষণ> নেই</নেগেশন> <ওষুধ=Napa Extra>নাপা</ওষুধ> <ডোজ>খোলা";
+  assert.deepEqual(tagsIn(text).map((t) => [t.name, t.value, t.words]), [["নেগেশন", "", "জ্বর নেই"], ["লক্ষণ", "", "জ্বর"], ["ওষুধ", "Napa Extra", "নাপা"]]);
+  assert.equal(removeTag(text, 0), "<লক্ষণ>জ্বর</লক্ষণ> নেই <ওষুধ=Napa Extra>নাপা</ওষুধ> <ডোজ>খোলা");
+  assert.equal(removeTag(text, 1), "<নেগেশন>জ্বর নেই</নেগেশন> <ওষুধ=Napa Extra>নাপা</ওষুধ> <ডোজ>খোলা");
+  assert.equal(removeTag(text, 9), text);
+  assert.deepEqual(tagsIn("কিছু নেই"), []);
+});
+
+test("tagged copies go on their recording, never among the annotations", () => {
+  const p = buildProject([
+    { id: "c", name: "corrected", mimeType: FOLDER, parent: "s" }, { id: "1", name: "G01.wav", mimeType: "x", parent: "s" },
+    { id: "2", name: "G01__rahim.json", mimeType: "x", parent: "c", properties: { status: "done" } },
+  ], [{ id: "s", name: "benchmark_v1" }]);
+  const f = (id, name, modifiedTime, properties) => ({ id, name, mimeType: "x", parent: "t", modifiedTime, properties });
+  const n = attachTags(p.sets[0], [f("3", "G01__word-tags.json", "2026-12-25T01:00:00Z"), f("4", "G99__word-tags.json", "2026-12-25T01:00:00Z"),
+    f("5", "G01__rahim.json", "2026-12-25T02:00:00Z"), { id: "6", name: "before_review", mimeType: FOLDER, parent: "t" }]);
+  const it = p.sets[0].items[0];
+  assert.equal(n, 1);
+  assert.equal(it.tagOutput.fileId, "3");
+  assert.equal(it.tagOutput.status, "in_progress");
+  assert.deepEqual(it.outputs.map((o) => o.fileId), ["2"]);
+  assert.equal(itemStatus(it), "done", "the tagged copy does not change the recording's status");
+});
+
 test("timing-only start keeps times, drops text and draft", () => {
   const doc = newDoc({ audio, sourceLabel: "x", user, speakers: {}, mode: "timing",
     segments: [{ start: 0, end: 1, speaker: "S1", text: "লেখা", draft: "লেখা" }] });
@@ -207,7 +266,7 @@ test("renderMarked escapes everything except known marks", () => {
   const html = renderMarked('<script>x</script> <font color="#ff4d4d">a</font> <ওষুধ=Napa>নাপা</ওষুধ>');
   assert.ok(!html.includes("<script>"));
   assert.ok(html.includes('<span class="mk-red">a</span>'));
-  assert.ok(html.includes('<span class="tg">&lt;ওষুধ=Napa&gt;</span>'));
+  assert.ok(html.includes('<span class="tg" data-tag="ওষুধ">&lt;ওষুধ=Napa&gt;</span>'));
   assert.equal(stripMarks('<font color="#fff">x</font>'), "x");
 });
 

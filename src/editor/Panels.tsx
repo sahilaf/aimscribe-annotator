@@ -5,7 +5,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Responsive } from "@/components/Responsive";
 import { StartFrom } from "@/components/OpenFileDialog";
 import { useEditor, setActive, setFilter, restart, renumberSpeakers } from "@/state/editor";
-import { checkDoc } from "@/lib/formats.js";
+import { checkDoc, CLINICAL_TAGS } from "@/lib/formats.js";
 import { fmtTime } from "@/lib/util.js";
 import { SpeakersPanel } from "./Inspector";
 import { cn } from "@/lib/utils";
@@ -80,6 +80,7 @@ const KEYS: [string[], string][] = [
   [["Ctrl", "Enter"], "Tick, next segment, play"], [["Ctrl", "↓"], "Next segment"], [["Ctrl", "↑"], "Previous segment"],
   [["Ctrl", "⇧", "←/→"], "Back or forward 2 s"], [["Alt", "["], "Start at the playhead"], [["Alt", "]"], "End at the playhead"],
   [["Alt", "1…9"], "Speaker S1…S9"], [["Alt", "0"], "Background voice"], [["Alt", "O"], "Toggle overlap"], [["Alt", "U"], "Insert [অস্পষ্ট]"],
+  ...CLINICAL_TAGS.map((t): [string[], string] => [["Alt", t.key], `Tag the selection <${t.name}> (${t.label.toLowerCase()})`]),
   [["Alt", "S"], "Split at the playhead"], [["Alt", "M"], "Merge with next"], [["Alt", "N"], "New segment after this one"], [["Ctrl", "S"], "Save to Drive now"],
   [["Ctrl", "Z"], "Undo (outside the text box)"], [["Ctrl", "⇧", "Z"], "Redo"],
   [["Ctrl", "M"], "Bangla typing on or off (ami → আমি)"],

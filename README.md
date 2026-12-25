@@ -75,6 +75,11 @@ Node.
    pace (hours per speech hour, the *r* in docs/02), who is doing what, the review queue and the
    latest saves. **Block** or **Remove** a person in People and they lose access at once; their
    saved work stays in your Drive.
+4. **Tags** (admins only): check transcripts with suggested clinical tags. Choose the set and paste the
+   link of the Drive folder with the `G01__word-tags.json` files, once. Changes are saved to those
+   tagged copies, never to the annotator's file; the untouched suggestions are kept in
+   `before_review/` in the same folder. **Accept tags** marks a file reviewed, and
+   `clinical_score.py --refs <that folder>` then reads it.
 
 ## Who can see what
 
@@ -159,6 +164,11 @@ When the pre-clean is run again after you started a file (new rules or word list
 offered: with nothing ticked yet the app asks whether to switch when you open the file; otherwise a
 banner offers **Start from the new draft** (it asks first, because ticked work is replaced). Such files
 show **New draft** in the file list.
+
+The **Clinical tags** buttons (or Alt + D, G, L, R, T) mark the selected words as a dose `<ডোজ>`, a negation
+`<নেগেশন>`, a symptom `<লক্ষণ>`, a disease `<রোগ>` or a test `<টেস্ট>`. Doctors add them on the test set; the main repository's
+`scripts/eval/clinical_score.py` reads them. A file needs every dose and every negation tagged, or none:
+once it has one, the scorer counts only the tagged ones there. The rules are in the app's guide.
 
 Diarization has its own screen, built around the speaker lanes: a large timeline with one lane per
 person and the draft words inside each turn, an orange band wherever two people talk at once, the

@@ -50,6 +50,42 @@ export function annotatorTag(email) {
   return local.replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "anon";
 }
 
+/** Files with suggested clinical tags (scripts/annotation/word_tags.py): "<ID>__word-tags.json". */
+const TAGGED_NAME = /^(.+)__word-tags\.json$/i;
+
+/** One Drive file of this app, as the file list and dashboard use it. */
+function outputOf(e, task) {
+  const [base] = splitName(e.name);
+  const props = e.properties || {};
+  const tag = base.slice(base.lastIndexOf("__") + 2);
+  return {
+    fileId: e.id, name: e.name, folderId: e.parent, task, tag,
+    annotator: props.annotator || "", annotatorName: props.aname || tag,
+    status: props.status || "in_progress", updated: props.updated || e.modifiedTime,
+    checked: +props.checked || 0, total: +props.total || 0, duration: +props.dur || 0,
+    speech: +props.speech || 0, spent: +props.spent || 0, reviewer: props.reviewer || "",
+    saveid: props.saveid || "", lastBy: e.lastModifyingUser?.emailAddress || "",
+  };
+}
+
+/**
+ * Puts the tagged copies of a linked folder on their recordings (item.tagOutput), apart from the
+ * annotations: they are never listed as an annotator's work. Returns how many matched.
+ */
+export function attachTags(set, entries) {
+  let n = 0;
+  for (const e of entries) {
+    const m = e.mimeType !== FOLDER && e.name.match(TAGGED_NAME);
+    const item = m && set.items.find((it) => it.base === m[1]);
+    if (!item) continue;
+    const out = outputOf(e, "tags");
+    if (item.tagOutput && item.tagOutput.updated >= out.updated) continue;
+    if (!item.tagOutput) n++;
+    item.tagOutput = out;
+  }
+  return n;
+}
+
 export const outputName = (base, tag) => `${base}__${tag}.json`;
 
 export function isAudio(e) {
@@ -128,15 +164,7 @@ export function buildProject(entries, roots) {
       const audioBase = props.audio || base.slice(0, base.lastIndexOf("__"));
       const item = set.items.get(audioBase);
       if (!item) continue;
-      item[outTask === "diarization" ? "diarOutputs" : "outputs"].push({
-        fileId: e.id, name: e.name, folderId: e.parent, task: outTask,
-        tag: base.slice(base.lastIndexOf("__") + 2),
-        annotator: props.annotator || "", annotatorName: props.aname || base.slice(base.lastIndexOf("__") + 2),
-        status: props.status || "in_progress", updated: props.updated || e.modifiedTime,
-        checked: +props.checked || 0, total: +props.total || 0, duration: +props.dur || 0,
-        speech: +props.speech || 0, spent: +props.spent || 0, reviewer: props.reviewer || "",
-        saveid: props.saveid || "", lastBy: e.lastModifyingUser?.emailAddress || "",
-      });
+      item[outTask === "diarization" ? "diarOutputs" : "outputs"].push(outputOf(e, outTask));
       continue;
     }
     let item = set.items.get(base);

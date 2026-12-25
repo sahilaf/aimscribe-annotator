@@ -18,7 +18,7 @@ export interface LogEntry { at: string; job: string; to: string; subject: string
 
 /** The project, with each file's assignments, and the numbers every mail is made from. */
 export async function reportFor(d: Drive, state: State, admins: string[]) {
-  const idx = await getIndex(d, state.folders);
+  const idx = await getIndex(d, state);
   const project = { ...idx.project, sets: idx.project.sets.map((s: any) => ({ ...s, items: s.items.map((it: any) => ({ ...it, assigned: state.assignments[it.key] || [] })) })) };
   const users: Record<string, { name: string; status?: string }> = {};
   for (const [e, u] of Object.entries(state.users)) users[e] = { name: u.name, status: u.status };

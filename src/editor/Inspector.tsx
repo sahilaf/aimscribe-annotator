@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftToLine, ArrowRightToLine, Combine, Minus, Plus, Play, Scissors, Trash2, Undo2, Redo2 } from "lucide-react";
+import { ArrowLeftToLine, ArrowRightToLine, Combine, Minus, Plus, Play, Scissors, Trash2, Undo2, Redo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -9,10 +9,10 @@ import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } f
 import { MonoLabel, StatusPad, STATUS_LABEL } from "@/components/bits";
 import {
   useEditor, activeSeg, nudge, boundaryHere, split, mergeNext, addAtPlayhead, removeActive, toggleOverlap, toggleChecked,
-  setRole, setNotes, replay, undo, redo, mergeSpeaker,
+  setRole, setNotes, replay, undo, redo, mergeSpeaker, setText,
 } from "@/state/editor";
 import { prompt } from "@/state/dialogs";
-import { ROLES, BACKGROUND, UNSURE } from "@/lib/formats.js";
+import { ROLES, BACKGROUND, UNSURE, CLINICAL_TAGS, tagsIn, removeTag } from "@/lib/formats.js";
 import { fmtTime } from "@/lib/util.js";
 import { SegmentWaveCanvas, useLanes } from "./TimelineView";
 import { SpeakerOptions } from "./TranscriptList";
@@ -22,20 +22,26 @@ import { cn } from "@/lib/utils";
 
 const pref = (k: string, d: string) => localStorage.getItem("aimscribe:" + k) ?? d;
 
-/** Insert at the cursor of the active text box; wraps the selection for paired tags. */
+/** Insert at the cursor of the active text box; paired tags wrap the selection, without the spaces around it. */
 export function insertText(before: string, after = "") {
   const el = document.querySelector<HTMLTextAreaElement>("textarea.transcript-text");
   if (!el) return;
-  const a = el.selectionStart ?? el.value.length, b = el.selectionEnd ?? a;
+  let a = el.selectionStart ?? el.value.length, b = el.selectionEnd ?? a;
+  if (after) { // a double click also selects the space after the word
+    while (a < b && /\s/.test(el.value[b - 1])) b--;
+    while (a < b && /\s/.test(el.value[a])) a++;
+  }
   const sel = el.value.slice(a, b);
   el.focus({ preventScroll: true });
   el.setRangeText(before + sel + after, a, b, "end");
-  if (!sel && after) el.setSelectionRange(a + before.length, a + before.length);
   // tell React about the change
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
   const v = el.value;
   setter.call(el, "");
   setter.call(el, v);
+  // setting the value moves the cursor to the end: put it after the tag, or inside an empty one
+  const at = a + before.length + (sel || !after ? sel.length + after.length : 0);
+  el.setSelectionRange(at, at);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
@@ -49,10 +55,49 @@ async function insertDrug() {
   insertText(`<ওষুধ=${name.trim()}>`, "</ওষুধ>");
 }
 
-const TAGS: [string, () => void][] = [
-  ["[অস্পষ্ট]", () => insertText("[অস্পষ্ট]")], ["<নাম>", () => insertText("<নাম>", "</নাম>")], ["<ওষুধ=…>", insertDrug],
+export const insertTag = (name: string) => insertText(`<${name}>`, `</${name}>`);
+
+const TAGS: [label: string, run: () => void, title?: string][] = [
+  ["[অস্পষ্ট]", () => insertText("[অস্পষ্ট]"), "Unclear speech (Alt U)"], ["<নাম>", () => insertTag("নাম"), "Name or personal detail"],
+  ["<ওষুধ=…>", insertDrug, "Medicine"],
   ["-", () => insertText("-")], ["।", () => insertText("।")], ["?", () => insertText("?")],
 ];
+const CLINICAL: typeof TAGS = CLINICAL_TAGS.map((t) => [`<${t.name}>`, () => insertTag(t.name), `${t.label} (Alt ${t.key})`]);
+
+function InsertButtons({ label, tags }: { label: string; tags: typeof TAGS }) {
+  return (
+    <div className="grid gap-2">
+      <MonoLabel className="text-[10px]">{label}</MonoLabel>
+      <div className="flex flex-wrap gap-1.5">
+        {tags.map(([text, run, title]) => (
+          <button key={text} title={title} onPointerDown={(e) => e.preventDefault()} onClick={run}
+            className="h-8 rounded-full border bg-card px-3 text-[13px] transition hover:bg-accent">{text}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The active segment's tags, each removable without touching its words. */
+function SegmentTags({ id, text }: { id: string; text: string }) {
+  const tags = tagsIn(text);
+  if (!tags.length) return null;
+  return (
+    <div className="grid gap-2">
+      <MonoLabel className="text-[10px]">Tags in this segment</MonoLabel>
+      <div className="flex flex-wrap gap-1.5">
+        {tags.map((t, i) => (
+          <button key={`${t.open[0]}`} onClick={() => setText(id, removeTag(text, i))} title="Remove this tag, keep the words" aria-label={`Remove tag ${t.name} from ${t.words}`}
+            className="group inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-2xl border bg-card px-3 py-1 text-left text-[13px] transition hover:border-destructive/60">
+            <i className="tg-dot size-2 shrink-0 rounded-full" data-tag={t.name} />
+            <span className="min-w-0 break-words">{t.words} <span className="text-muted-foreground">{t.name}{t.value && ` = ${t.value}`}</span></span>
+            <X className="size-3.5 shrink-0 text-muted-foreground group-hover:text-destructive" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function TimeField({ which }: { which: "start" | "end" }) {
   const t = useEditor((s) => activeSeg(s)?.[which] ?? 0);
@@ -76,7 +121,10 @@ export function SegmentPanel({ phone = false }: { phone?: boolean }) {
   const seg = useEditor((s) => activeSeg(s));
   const index = useEditor((s) => s.segs.findIndex((x) => x.id === s.activeId));
   const lanes = useLanes();
+  const tagReview = useEditor((s) => !!s.item?.tagReview); // checking tags: they come first
   if (!seg) return <p className="py-10 text-center text-sm text-muted-foreground">Select a segment.</p>;
+  const tags = <SegmentTags id={seg.id} text={seg.text} />;
+  const clinical = <InsertButtons label="Clinical tags" tags={CLINICAL} />;
   return (
     <div className="grid gap-5">
       {!phone && (
@@ -85,6 +133,7 @@ export function SegmentPanel({ phone = false }: { phone?: boolean }) {
           <span className="font-mono text-[11px] text-muted-foreground tabular">{(seg.end - seg.start).toFixed(1)} s</span>
         </div>
       )}
+      {tagReview && <>{tags}{clinical}</>}
       <div className="rounded-2xl bg-secondary/70 p-2">
         <SegmentWaveCanvas className={cn("block w-full touch-none", phone ? "h-28" : "h-24")} />
       </div>
@@ -107,15 +156,9 @@ export function SegmentPanel({ phone = false }: { phone?: boolean }) {
           <Switch checked={seg.checked} onCheckedChange={() => toggleChecked(seg.id)} />
         </label>
       </div>
-      <div className="grid gap-2">
-        <MonoLabel className="text-[10px]">Insert</MonoLabel>
-        <div className="flex flex-wrap gap-1.5">
-          {TAGS.map(([label, run]) => (
-            <button key={label} onPointerDown={(e) => e.preventDefault()} onClick={run}
-              className="h-8 rounded-full border bg-card px-3 text-[13px] transition hover:bg-accent">{label}</button>
-          ))}
-        </div>
-      </div>
+      {!tagReview && tags}
+      <InsertButtons label="Insert" tags={TAGS} />
+      {!tagReview && clinical}
       <div className="grid grid-cols-2 gap-2">
         <Button variant="outline" className="justify-start" onClick={() => split(caretInActive())}><Scissors /> Split here</Button>
         <Button variant="outline" className="justify-start" onClick={mergeNext}><Combine /> Merge next</Button>

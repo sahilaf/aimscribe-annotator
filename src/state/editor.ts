@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { uid, clamp, fmtAgo, debounce } from "@/lib/util.js";
 import { annotatorTag, outputName, newerDraft } from "@/lib/project.js";
 import {
-  parseTranscript, newDoc, sortSegments, speakerList, docProperties, checkDoc, hasFlags, BACKGROUND, UNSURE, SCHEMA,
+  parseTranscript, newDoc, sortSegments, speakerList, docProperties, checkDoc, hasFlags, tagsIn, BACKGROUND, UNSURE, SCHEMA,
 } from "@/lib/formats.js";
 import { prepareAudio } from "@/lib/audio.js";
 import { player } from "@/editor/player";
@@ -14,7 +14,7 @@ import { ask, confirm, prompt } from "./dialogs";
 import { useSession, loadProject, loadOverview } from "./session";
 import type { DataSet, Doc, Item, Peaks, Seg, Source, StartPlan, Status, Task } from "@/editor/types";
 
-export type Filter = "all" | "unchecked" | "flagged";
+export type Filter = "all" | "unchecked" | "flagged" | "tagged" | `tag:${string}`;
 interface Snap { segs: Seg[]; speakers: Doc["speakers"]; activeId: string | null }
 
 export interface EditorState {
@@ -68,7 +68,8 @@ const pref = (k: string, d: string) => localStorage.getItem("aimscribe:" + k) ??
 export const activeSeg = (s: EditorState = S()) => s.segs.find((x) => x.id === s.activeId);
 export const speakersOf = (s: EditorState = S()): string[] => speakerList(s.segs, s.doc?.speakers || {});
 export const visibleSegs = (segs: Seg[], filter: Filter) =>
-  segs.filter((s) => filter === "all" || (filter === "unchecked" && !s.checked) || (filter === "flagged" && hasFlags(s)));
+  segs.filter((s) => filter === "all" || (filter === "unchecked" && !s.checked) || (filter === "flagged" && hasFlags(s)) ||
+    (filter === "tagged" && tagsIn(s.text).length > 0) || (filter.startsWith("tag:") && tagsIn(s.text).some((t) => t.name === filter.slice(4))));
 
 // ---------------------------------------------------------------- changes and undo
 
@@ -369,14 +370,20 @@ export function checkAndNext() {
 
 // ---------------------------------------------------------------- status
 
-export async function markDone() {
+/** Problems or unticked segments left: ask before finishing. */
+async function finishAnyway(verb: string) {
   const s = S();
   const errs = checkDoc({ segments: s.segs, task: s.doc?.task }).filter((x: { level: string }) => x.level === "error");
   const unticked = s.segs.filter((x) => !x.checked).length;
   if (errs.length || unticked) {
     const parts = [errs.length ? `${errs.length} problem${errs.length > 1 ? "s" : ""} found by the checks` : "", unticked ? `${unticked} segment${unticked > 1 ? "s" : ""} not ticked` : ""].filter(Boolean);
-    if (!(await confirm("Not finished yet?", `${parts.join(" and ")}. Mark as done anyway?`, "Mark as done", "Keep working"))) return;
+    if (!(await confirm("Not finished yet?", `${parts.join(" and ")}. ${verb} anyway?`, verb, "Keep working"))) return false;
   }
+  return true;
+}
+
+export async function markDone() {
+  if (!(await finishAnyway("Mark as done"))) return;
   commit({ doc: { ...S().doc!, status: "done" } });
   await saveRemote(true).catch(() => {});
   toast.success("Marked as done", { description: "A reviewer can now accept it." });
@@ -388,8 +395,11 @@ export function reopen() {
 }
 
 export async function review(status: Extract<Status, "reviewed" | "returned">) {
+  const tags = !!S().item?.tagReview;
+  if (tags && !(await finishAnyway("Accept"))) return;
   const note = status === "returned"
     ? await prompt("Return to annotator", "What should they fix? They see this note when they open the file.", "", { multiline: true, ok: "Return" })
+    : tags ? await prompt("Accept the tags", "Note (optional), e.g. what was checked.", "", { multiline: true, ok: "Accept" })
     : S().owner === sess().user?.email
       ? await prompt("Accept your annotation", "Note (optional), e.g. what was checked.", "", { multiline: true, ok: "Accept" })
       : await prompt("Accept annotation", "Note for the annotator (optional)", "", { multiline: true, ok: "Accept" });
@@ -420,9 +430,15 @@ export function openItem(item: Item) {
   useSession.setState({ openFor: item });
 }
 
+/** Admin's Tags tab: check the suggested tags. Saves go to the tagged copy, never to the annotator's file. */
+export function openTagged(item: Item) {
+  if (!item.tagOutput) return;
+  startEditor({ ...item, task: "transcript", outputs: [item.tagOutput], tagReview: true }, { kind: "review", output: item.tagOutput });
+}
+
 const LOCAL = "aimscribe:local:";
 const localKey = (s: EditorState = S()) =>
-  `${LOCAL}${sess().store!.kind}:${sess().user!.email}|${s.owner}|${s.item!.setId}|${s.item!.base}${s.task === "diarization" ? "|diar" : ""}`;
+  `${LOCAL}${sess().store!.kind}:${sess().user!.email}|${s.owner}|${s.item!.setId}|${s.item!.base}${s.task === "diarization" ? "|diar" : s.item!.tagReview ? "|tags" : ""}`;
 
 export async function startEditor(item: Item, plan: StartPlan) {
   const { store, user, project } = sess();
@@ -575,7 +591,7 @@ function buildDoc(): Doc {
   for (const k of present) if (k !== BACKGROUND && k !== UNSURE) speakers[k] = s.doc!.speakers[k] || { role: "" };
   // The segment you are on, so reopening the file (on any device) picks up there. A reviewer
   // moving around does not change where the annotator resumes.
-  const position = s.mode === "own" ? activeSeg(s)?.start ?? s.doc!.position ?? null : s.doc!.position ?? null;
+  const position = s.mode === "own" || s.item?.tagReview ? activeSeg(s)?.start ?? s.doc!.position ?? null : s.doc!.position ?? null;
   return { ...s.doc!, speakers, segments, position };
 }
 
@@ -614,7 +630,8 @@ export function saveRemote(force = false): Promise<void> {
       const doc = buildDoc();
       if (outputFileId) {
         const remote = await store.getProps(outputFileId).catch((e: { status?: number }) => (e.status === 404 ? null : Promise.reject(e)));
-        if (!remote || remote.trashed) outputFileId = null;
+        if ((!remote || remote.trashed) && S().item?.tagReview) throw new Error("The tagged file was deleted, or its folder is no longer linked in the Tags tab");
+        else if (!remote || remote.trashed) outputFileId = null;
         else if ((remote.properties.saveid || null) !== (S().saveid || null)) {
           const choice = await ask("Saved somewhere else",
             `${remote.lastBy || "Someone"} saved this annotation ${fmtAgo(remote.modifiedTime)}, after you opened it (another device, or a reviewer). Keep which version?`,

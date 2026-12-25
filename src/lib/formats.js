@@ -8,7 +8,40 @@ export const UNSURE = "?"; // speaker not yet assigned (pre-clean's missed-speec
 export const ROLES = ["ডাক্তার", "রোগী", "সঙ্গী", "অন্যান্য"];
 export const MISSED = "[missed speech?]";
 
+/** Clinical tags, read by scripts/eval/clinical_score.py under these exact names. `key`: Alt + key. */
+export const CLINICAL_TAGS = [
+  { name: "ডোজ", label: "Dose", key: "D" },
+  { name: "নেগেশন", label: "Negation", key: "G" },
+  { name: "লক্ষণ", label: "Symptom", key: "L" },
+  { name: "রোগ", label: "Disease", key: "R" },
+  { name: "টেস্ট", label: "Test", key: "T" },
+];
+// Every paired tag: <ওষুধ=Napa>…</ওষুধ>, <নাম>…</নাম> and the clinical ones. Only the drug tag takes a value.
+const TAG_NAMES = `(?:ওষুধ|${["নাম", ...CLINICAL_TAGS.map((t) => t.name)].join("|")})`;
+const TAG = new RegExp(`<(/?)(ওষুধ(?==)|${TAG_NAMES}(?=>))((?:=[^>]*)?)>`, "g");
+const TAG_ESCAPED = new RegExp(`&lt;(/?(${TAG_NAMES})(?:=[^&]*)?)&gt;`, "g");
+
 const FONT_TAG = /<\/?font\b[^>]*>/gi;
+/** Every complete tag in a text, in reading order: [{ name, value, words, open: [from, to], close: [from, to] }]. */
+export function tagsIn(text) {
+  const out = [], open = [];
+  for (const m of String(text ?? "").matchAll(TAG)) {
+    const at = [m.index, m.index + m[0].length];
+    if (!m[1]) { open.push({ name: m[2], value: m[3].slice(1), open: at }); continue; }
+    const i = open.findLastIndex((t) => t.name === m[2]);
+    if (i < 0) continue;
+    const [t] = open.splice(i, 1);
+    out.push({ ...t, close: at, words: text.slice(t.open[1], at[0]).replace(TAG, "").trim() });
+  }
+  return out.sort((a, b) => a.open[0] - b.open[0]);
+}
+
+/** The text without tag number i of tagsIn(text); its words stay. */
+export function removeTag(text, i) {
+  const t = tagsIn(text)[i];
+  return t ? text.slice(0, t.open[0]) + text.slice(t.open[1], t.close[0]) + text.slice(t.close[1]) : text;
+}
+
 const HAS_FONT = /<font\b/i;
 export const stripMarks = (s) => String(s ?? "").replace(FONT_TAG, "");
 
@@ -166,7 +199,7 @@ export function newDoc({ audio, sourceLabel, segments, speakers, user, mode = "d
   const now = new Date().toISOString();
   const diar = task === "diarization";
   // Diarization keeps the draft words only as a read-only hint of who is talking.
-  const hint = (s) => stripMarks(s.text || "").replace(MISSED, "").replace(/<\/?(ওষুধ|নাম)[^>]*>/g, "").replace(/\s+/g, " ").trim();
+  const hint = (s) => stripMarks(s.text || "").replace(MISSED, "").replace(TAG, "").replace(/\s+/g, " ").trim();
   const segs = sortSegments(segments.map((s) => ({
     start: s.start, end: s.end, speaker: s.speaker || "S1",
     text: mode === "timing" ? "" : diar ? hint(s) : s.text || "", overlap: !!s.overlap, checked: false,
@@ -228,7 +261,7 @@ export function docToSRT(doc) {
 
 /**
  * Draft text with pre-clean <font> marks -> safe HTML. Everything is escaped; only the known
- * marks become spans, and <ওষুধ=…>, <নাম>, [অস্পষ্ট] tags are shown as chips.
+ * marks become spans, and the paired tags and [অস্পষ্ট] are shown as chips.
  */
 export function renderMarked(s) {
   const parts = String(s ?? "").split(/(<font\b[^>]*>|<\/font>)/i);
@@ -241,7 +274,7 @@ export function renderMarked(s) {
     if (/^<\/font>$/i.test(p)) { stack.pop(); continue; }
     if (!p) continue;
     let t = esc(p)
-      .replace(/&lt;(\/?)(ওষুধ|নাম)((?:=[^&]*)?)&gt;/g, '<span class="tg">&lt;$1$2$3&gt;</span>')
+      .replace(TAG_ESCAPED, '<span class="tg" data-tag="$2">&lt;$1&gt;</span>')
       .replace(/\[(অস্পষ্ট|missed speech\?)\]/g, '<span class="tg">[$1]</span>');
     html += stack.length ? `<span class="${stack[stack.length - 1]}">${t}</span>` : t;
   }
@@ -252,6 +285,30 @@ export const hasFlags = (s) =>
   /color\s*=\s*["']?#ff(4d4d|9900)/i.test(s.draft || "") || s.speaker === UNSURE || (s.text || "").includes(MISSED);
 
 const DRUG = /<ওষুধ=([^>]*)>(.*?)<\/ওষুধ>/g;
+
+/**
+ * What is wrong with the paired tags of one segment. A tag may sit inside another (a symptom inside
+ * a negation), but two may not cross. A misspelt tag is an error: the scorer would skip it silently.
+ */
+function tagErrors(text) {
+  const errors = [], open = [];
+  for (const m of text.matchAll(TAG)) {
+    const [whole, slash, name, value] = m;
+    if (!slash) {
+      if (name === "ওষুধ" && !value.slice(1).trim()) errors.push("drug tag without the drug-list name after =");
+      open.push({ name, from: m.index + whole.length });
+      continue;
+    }
+    const at = open.findLastIndex((t) => t.name === name);
+    if (at < 0) { errors.push(`</${name}> has no opening tag`); continue; }
+    if (at < open.length - 1) errors.push(`<${name}> and <${open[open.length - 1].name}> cross: close the inner tag first`);
+    else if (!text.slice(open[at].from, m.index).replace(TAG, "").trim()) errors.push(`<${name}> has no words in it`);
+    open.splice(at, 1);
+  }
+  for (const t of open) errors.push(`<${t.name}> is not closed`);
+  if (/[<>]/.test(text.replace(TAG, ""))) errors.push("broken or unknown tag: use the Insert buttons");
+  return errors;
+}
 
 /**
  * The checks import_corrected.py runs, done while annotating so nothing comes back from review
@@ -276,11 +333,10 @@ export function checkDoc(doc) {
     if (!text.trim() && s.speaker !== BACKGROUND) add(i, "error", "empty segment: transcribe it, mark it পটভূমি, or delete it");
     if (text.trim() && s.speaker === BACKGROUND) add(i, "warn", "background voices get no text");
     for (const m of text.matchAll(DRUG)) {
-      if (!m[1].trim()) add(i, "error", "drug tag without the drug-list name after =");
       if (/[A-Za-z]/.test(m[2])) add(i, "error", `drug '${m[1]}': write what was said in Bangla script inside the tag`);
     }
-    const bare = text.replace(DRUG, "$2").replace(MISSED, "");
-    if (/<\/?(ওষুধ|নাম)/.test(bare.replace(/<নাম>.*?<\/নাম>/g, ""))) add(i, "error", "a tag is not closed");
+    for (const msg of tagErrors(text)) add(i, "error", msg);
+    const bare = text.replace(TAG, "").replace(MISSED, "");
     if (/[A-Za-z]/.test(bare)) add(i, "error", "Latin letters: write English words in Bangla script");
     if (/[0-9০-৯]/.test(bare)) add(i, "error", "digits: write numbers as spoken words");
     if (!s.checked) add(i, "warn", "not ticked as checked yet");

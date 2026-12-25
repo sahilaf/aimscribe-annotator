@@ -147,6 +147,7 @@ export class ApiStore implements Store {
   folder(change: { add?: string; remove?: string; id?: string; task?: "transcript" | "diarization" | null }) { return this.send("/api/admin/folders", change); }
   person(change: { email: string; name?: string; role?: string; status?: string; remove?: boolean }) { return this.send("/api/admin/users", change); }
   assign(change: { keys: string[]; email: string; kind: "annotate" | "review" | "diarize" | "diar_review"; action: "add" | "remove" }) { return this.send("/api/admin/assign", change); }
+  tags(change: { setId: string; link?: string; remove?: boolean }) { return this.send<{ files: number }>("/api/admin/tags", change); }
   mail() { return this.get<MailData>("/api/admin/mail"); }
   saveMail(change: { supervisors?: string[]; jobs?: MailJob[]; scope?: MailScope }) { return this.send("/api/admin/mail", change); }
   sendMail(req: { job: string; test?: boolean; only?: string }) { return this.send<{ sent: number; failed: number; error: string }>("/api/admin/mail/send", req, "POST", false); }
@@ -156,6 +157,8 @@ export interface Person { email: string; name: string; picture?: string; role: "
 export interface Overview {
   folders: Root[];
   users: Person[];
+  /** Set id -> its linked folder of tagged files. */
+  tags: Record<string, { id: string; name: string }>;
   project: Project;
   drive: { connected: boolean; account: { email: string; name: string } | null };
   updated: string;

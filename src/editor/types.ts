@@ -59,7 +59,7 @@ export interface Output {
   reviewer: string;
   saveid: string;
   lastBy?: string;
-  task?: Task;
+  task?: Task | "tags";
 }
 
 export interface Source { fileId: string; name: string; label: string; ext: string; rank: number; modifiedTime?: string }
@@ -75,6 +75,10 @@ export interface Item {
   diarOutputs?: Output[];
   transcriptOutputs?: Output[];
   task?: Task;
+  /** Admin only: the copy with suggested clinical tags (Tags tab). */
+  tagOutput?: Output;
+  /** Opened from the Tags tab: `outputs` is then only the tagged copy. */
+  tagReview?: boolean;
   /** From the backend: what this person may do with the file (per task after forTask). */
   access?: { annotate: boolean; review: boolean; diarize?: boolean; diarReview?: boolean };
   /** Admin overview only: who the file is assigned to. */
