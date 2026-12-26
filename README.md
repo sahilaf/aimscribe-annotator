@@ -81,7 +81,11 @@ Node.
    `before_review/` in the same folder. **Accept tags** marks a file reviewed, and
    `clinical_score.py --refs <that folder>` then reads it.
 
-5. **Harm** (admins only): doctors grade how harmful recogniser errors are. Paste the link of the Drive folder with
+5. **Doctor tags** (admins only): three doctors tag the same few files from the plain transcript, without audio, suggested
+   tags or each other's work. Paste the link of the `doctor_tags` folder (made by `scripts/annotation/doctor_session.py`)
+   and choose doctors A, B and C; nothing needs assigning in Tasks. The tab shows each doctor's tags and finished files. Tags
+   are saved there as `tags_A__<name>.json`, by line and word number (format in `src/lib/doctags.js`).
+6. **Harm** (admins only): doctors grade how harmful recogniser errors are. Paste the link of the Drive folder with
    `harm_items.json` (made by `scripts/annotation/doctor_session.py` in the main repository), then choose doctors A, B
    and C. Each sees only their own errors, what was said beside what the computer wrote, and grades them 0 to 3, X (not a
    mistake) or ? (can't tell). Two doctors grade each error without seeing each other's grades. Grades are saved in the

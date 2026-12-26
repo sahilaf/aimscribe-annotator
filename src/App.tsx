@@ -12,6 +12,7 @@ import { Dashboard } from "@/screens/Dashboard";
 import { Editor } from "@/screens/Editor";
 import { DiarEditor } from "@/screens/DiarEditor";
 import { Harm } from "@/screens/Harm";
+import { DocTagsScreen } from "@/screens/DocTags";
 import { useEditor } from "@/state/editor";
 import { useSession } from "@/state/session";
 import { useDesktop } from "@/hooks/use-media";
@@ -28,6 +29,7 @@ export default function App() {
       {screen === "home" && <Home />}
       {screen === "admin" && <Dashboard />}
       {screen === "harm" && <Harm />}
+      {screen === "doctags" && <DocTagsScreen />}
       {screen === "editor" && (diar ? <DiarEditor /> : <Editor />)}
       <OpenFileDialog />
       <GuidePage />

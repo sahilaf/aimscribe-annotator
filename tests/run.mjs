@@ -6,6 +6,7 @@ import { parseWav, wavPeaks, synthWav, wavClip } from "../src/lib/audio.js";
 import { toBangla, isPhoneticChar } from "../src/lib/phonetic.js";
 import { defaultMail, buildReport, reportFromOverview, recipientsOf, renderMail, isDue, nextAt, fmtWhen, toLocalInput, fromLocalInput, checkJob } from "../src/lib/mail.js";
 import { naturalCompare } from "../src/lib/util.js";
+import { linesOf, addTag, mergeTags, countTags } from "../src/lib/doctags.js";
 import { itemsFor, mergeGrades, countGraded, splitMarks } from "../src/lib/harm.js";
 import { workloadByPerson, myWorkload, shareDone, timeLeft } from "../src/lib/workload.js";
 
@@ -433,6 +434,21 @@ test("harm marking: own errors only, valid grades only", () => {
   assert.throws(() => mergeGrades(g, { 1: { g: "9" } }, own));
   assert.deepEqual(mergeGrades(g, { 1: { g: "", note: "" } }, own), {});
   assert.deepEqual(splitMarks("ক 【খ】 গ"), [["ক ", false], ["খ", true], [" গ", false]]);
+});
+
+test("doctor tags: words, overlaps, only real lines", () => {
+  const doc = { speakers: { S1: { role: "রোগী" } }, segments: [{ speaker: "S1", text: "<নাম>করিম মিয়া</নাম> জ্বর নাই" }, { speaker: "S1", text: "" }] };
+  const files = { G1: linesOf(doc) };
+  assert.deepEqual(files.G1, [{ who: "রোগী", words: ["[নাম]", "জ্বর", "নাই"] }, { who: "রোগী", words: [] }]);
+  const spans = addTag(addTag([], "symptom", 1, 1), "negation", 1, 2);
+  assert.deepEqual(spans.map((s) => s.k), ["negation", "symptom"]);
+  assert.deepEqual(addTag(spans, "symptom", 0, 1).filter((s) => s.k === "symptom"), [{ k: "symptom", a: 0, b: 1 }]);
+  const w = mergeTags({ marks: {}, done: {} }, { "G1/0": spans, "G1/done": true }, files);
+  assert.equal(w.marks["G1/0"][0].w, "জ্বর নাই");
+  assert.equal(countTags(w.marks, "G1"), 2);
+  assert.ok(w.done.G1);
+  assert.deepEqual(mergeTags(w, { "G1/0": [], "G1/done": false }, files), { marks: {}, done: {} });
+  for (const bad of [{ "G2/0": [] }, { "G1/9": [] }, { "G1/0": [{ k: "dose", a: 0, b: 3 }] }, { "G1/0": [{ k: "x", a: 0, b: 0 }] }]) assert.throws(() => mergeTags(w, bad, files));
 });
 
 console.log(`\n${n} tests passed`);

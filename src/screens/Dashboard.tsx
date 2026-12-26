@@ -13,11 +13,12 @@ import { TasksTab } from "@/admin/TasksTab";
 import { PeopleTab } from "@/admin/PeopleTab";
 import { SettingsTab } from "@/admin/SettingsTab";
 import { TagsTab } from "@/admin/TagsTab";
+import { DocTagsTab } from "@/admin/DocTagsTab";
 import { HarmTab } from "@/admin/HarmTab";
 import { MailTab } from "@/admin/MailTab";
 import { cn } from "@/lib/utils";
 
-export type Tab = "overview" | "tasks" | "tags" | "harm" | "people" | "mail" | "settings";
+export type Tab = "overview" | "tasks" | "tags" | "doctags" | "harm" | "people" | "mail" | "settings";
 
 /** The project lead's view: progress, assigning files, people, and the Drive connection. */
 export function Dashboard() {
@@ -35,7 +36,7 @@ export function Dashboard() {
   useEffect(() => { if (!driveOff) refresh(false); }, [driveOff]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (driveOff) setTab("settings"); }, [driveOff]);
 
-  const tabs: [Tab, string, number?][] = [["overview", "Overview"], ["tasks", "Tasks"], ["tags", "Tags"], ["harm", "Harm"], ["people", "People", pending], ["mail", "Mail"], ["settings", "Settings"]];
+  const tabs: [Tab, string, number?][] = [["overview", "Overview"], ["tasks", "Tasks"], ["tags", "Tags"], ["doctags", "Doctor tags"], ["harm", "Harm"], ["people", "People", pending], ["mail", "Mail"], ["settings", "Settings"]];
   const nav = (
     <ToggleGroup type="single" spacing={1} value={tab} onValueChange={(v) => v && setTab(v as Tab)} className="no-scrollbar w-auto max-w-full overflow-x-auto">
       {tabs.map(([t, label, n]) => (
@@ -83,6 +84,7 @@ export function Dashboard() {
           tab === "overview" ? <OverviewTab ov={overview} stats={stats} goto={setTab} /> :
           tab === "tasks" ? <TasksTab ov={overview} refresh={() => refresh(false)} /> :
           tab === "tags" ? <TagsTab ov={rawOverview!} refresh={() => refresh(true)} /> :
+          tab === "doctags" ? <DocTagsTab ov={rawOverview!} /> :
           tab === "harm" ? <HarmTab ov={rawOverview!} /> :
           tab === "mail" ? <MailTab /> :
           <PeopleTab ov={overview} stats={stats} refresh={() => refresh(false)} />}

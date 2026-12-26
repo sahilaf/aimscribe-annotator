@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, CircleHelp, CloudOff, LoaderCircle, ShieldAlert } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleHelp, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Logo, MonoLabel } from "@/components/bits";
+import { SaveState } from "@/components/SaveState";
 import { useSession } from "@/state/session";
 import { grade, useHarm } from "@/state/harm";
 import { countGraded, GRADES, splitMarks } from "@/lib/harm.js";
@@ -67,12 +68,7 @@ export function Harm() {
             <MonoLabel className="text-[10px]">{work.preview ? `Preview · doctor ${work.seat}` : `${done} of ${items.length} graded`}</MonoLabel>
           </div>
           <div className="flex-1" />
-          {!work.preview && (
-            <span className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", save === "failed" && "text-destructive")} role="status">
-              {save === "saving" ? <LoaderCircle className="size-3.5 animate-spin" /> : save === "failed" ? <CloudOff className="size-3.5" /> : <Check className="size-3.5" />}
-              {save === "saving" ? "Saving" : save === "failed" ? "Not saved yet, trying again" : "Saved"}
-            </span>
-          )}
+          {!work.preview && <SaveState save={save} />}
           <Button variant="ghost" size="sm" className="rounded-full" onClick={() => setHelp(true)}><CircleHelp /> <span className="hidden sm:inline">How to grade</span></Button>
         </div>
         <div className="h-1 bg-secondary"><div className="h-full bg-primary transition-all" style={{ width: `${(100 * done) / items.length}%` }} /></div>

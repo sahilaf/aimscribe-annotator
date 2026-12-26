@@ -7,16 +7,17 @@
 // Annotators never see another annotator's work on the same file unless they are its reviewer
 // (keeps double annotation blind). The two tasks are separate: each has its own output folder
 // (corrected/, diarization/) and its own assignments. Files with suggested clinical tags are a third
-// kind: admins only, in a folder of their own that the Tags tab links to a set. Harm marking has its own
-// rule: a doctor gets only the errors of the seat they hold and their own grades.
+// kind: admins only, in a folder of their own that the Tags tab links to a set. Harm marking
+// and doctor tags have their own rule: a doctor gets only the work of the seat they hold (A, B or C).
 import type { Env } from "./env";
 import { GoogleDrive, DriveError, type Drive, type Entry } from "./drive";
 import { FakeDrive } from "./fake-drive";
 import { readSession, makeCookie, clearCookie, verifyGoogleToken, sign, verifySig, type Session } from "./auth";
 import { loadState, updateState, getIndex, invalidateIndex, type State, type Role, type Status, type Indexed, type Assignment } from "./state";
-import { annotatorTag, attachTags, OUTPUT_DIR, DIAR_DIR, APP_ID, taskOfDir } from "../src/lib/project.js";
+import { annotatorTag, attachTags, isPrivate, OUTPUT_DIR, DIAR_DIR, APP_ID, taskOfDir } from "../src/lib/project.js";
 import { docProperties, SCHEMA } from "../src/lib/formats.js";
 import { HARM_FILE, HARM_SCHEMA, SEATS, itemsFor, mergeGrades, countGraded } from "../src/lib/harm.js";
+import { DOCTAGS_SCHEMA, linesOf, mergeTags, countTags } from "../src/lib/doctags.js";
 import { folderIdFrom } from "../src/lib/util.js";
 import { GMAIL_SCOPE, mailStatus, sendJob, addLog, runDue } from "./mail";
 import { mailConfig, checkJob, EMAIL_RE } from "../src/lib/mail.js";
@@ -267,7 +268,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const look = url.searchParams.get("seat") || "";
     if (look && !c.isAdmin) fail(403, "forbidden", "Admins only");
     const harm = c.state.harm;
-    const seat = look || seatOf(c);
+    const seat = look || seatOf(c, "harm");
     if (!harm || !seat) return json(null);
     const items = itemsFor(await harmItems(c.d, harm.itemsId), seat);
     if (look) return json({ seat, items, grades: {}, preview: true });
@@ -275,7 +276,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   }
   if (p === "/api/harm" && m === "PUT") {
     const c = await context(req, env);
-    const harm = c.state.harm, seat = seatOf(c);
+    const harm = c.state.harm, seat = seatOf(c, "harm");
     if (!harm || !seat) return fail(403, "forbidden", "No harm marking is assigned to you");
     const b = await body<{ changes: Record<string, { g: string; note?: string; at?: string }> }>(req, 2e5);
     const allowed = new Set<number>(itemsFor(await harmItems(c.d, harm.itemsId), seat).map((it: any) => it.no));
@@ -285,6 +286,34 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     doc.updated = new Date().toISOString();
     await c.d.updateJson(fileId, JSON.stringify(doc, null, 1), { app: "aimscribe-harm" });
     return json({ graded: countGraded(doc.grades) });
+  }
+
+  // ---------------------------------------------------------------- doctor tags
+  if (p === "/api/doctags" && m === "GET") {
+    const c = await context(req, env);
+    const look = url.searchParams.get("seat") || "";
+    if (look && !c.isAdmin) fail(403, "forbidden", "Admins only");
+    const dt = c.state.doctags;
+    const seat = look || seatOf(c, "doctags");
+    if (!dt || !seat) return json(null);
+    const lines = await tagLines(c.d, dt.files);
+    const files = dt.files.map((f) => ({ id: f.id, lines: lines[f.id] }));
+    const own = dt.seats[seat]; // the admin may look at a doctor's tags, not change them
+    const { marks, done } = own ? await doctorTags(c.d, own.fileId) : { marks: {}, done: {} };
+    return json({ seat, files, marks, done, preview: !!look });
+  }
+  if (p === "/api/doctags" && m === "PUT") {
+    const c = await context(req, env);
+    const dt = c.state.doctags, seat = seatOf(c, "doctags");
+    if (!dt || !seat) return fail(403, "forbidden", "No files to tag are assigned to you");
+    const b = await body<{ changes: Record<string, unknown> }>(req, 2e5);
+    const lines = await tagLines(c.d, dt.files);
+    const { fileId } = dt.seats[seat];
+    let doc = await doctorTags(c.d, fileId);
+    try { doc = mergeTags(doc, b.changes, lines); } catch (e) { fail(400, "bad_tag", (e as Error).message); }
+    doc.updated = new Date().toISOString();
+    await c.d.updateJson(fileId, JSON.stringify(doc, null, 1), { app: "aimscribe-doctor-tags" });
+    return json({ ok: true });
   }
 
   // ---------------------------------------------------------------- admin
@@ -424,24 +453,46 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         await updateState(c.d, env, (st) => { st.harm = { id: f.id, name: f.name, itemsId: hit.id, seats: {} }; });
         return json({ ok: true });
       }
-      const seat = b.seat || "", email = (b.email || "").trim().toLowerCase();
-      const harm = c.state.harm || fail(400, "no_folder", "Link the folder first");
-      if (!SEATS.includes(seat)) fail(400, "bad_seat", "Choose doctor A, B or C");
-      if (email && !EMAIL_RE.test(email)) fail(400, "bad_email", "Choose a person");
-      if (email && SEATS.some((s) => s !== seat && harm.seats[s]?.email === email)) fail(400, "taken", "One person can only be one doctor: two different doctors must grade each error");
-      let fileId = "";
-      if (email) { // someone who had this seat before gets their grades back
-        const name = `grades_${seat}__${annotatorTag(email)}.json`;
-        fileId = (await c.d.findByName(name, harm.id))[0]?.id ||
-          (await c.d.createJson(harm.id, name, JSON.stringify({ schema: HARM_SCHEMA, seat, doctor: email, grades: {}, updated: "" }), { app: "aimscribe-harm" })).id;
+      if (!c.state.harm) fail(400, "no_folder", "Link the folder first");
+      await setSeat(c, "harm", b.seat || "", b.email || "");
+      return json({ ok: true });
+    }
+
+    // ------------------------------------------------------------ doctor tags: the folder, who tags, how far they are
+    if (p === "/api/admin/doctags" && m === "GET") {
+      const dt = c.state.doctags;
+      if (!dt) return json(null);
+      const lines = await tagLines(c.d, dt.files);
+      const seats = await Promise.all(SEATS.map(async (seat) => {
+        const x = dt.seats[seat];
+        const w = x ? await doctorTags(c.d, x.fileId) : null;
+        return { seat, email: x?.email || "", updated: w?.updated || "", files: dt.files.map((f) => ({ id: f.id, tags: countTags(w?.marks, f.id), done: !!w?.done[f.id] })) };
+      }));
+      return json({ name: dt.name, files: dt.files.map((f) => ({ id: f.id, lines: lines[f.id].filter((l) => l.words.length).length })), seats });
+    }
+    if (p === "/api/admin/doctags" && m === "POST") {
+      const b = await body<{ link?: string; remove?: boolean; seat?: string; email?: string }>(req, 1e4);
+      if (b.remove) {
+        await updateState(c.d, env, (st) => { delete st.doctags; });
+        return json({ ok: true });
       }
-      await updateState(c.d, env, (st) => {
-        if (!st.harm) return;
-        if (!email) { delete st.harm.seats[seat]; return; }
-        st.harm.seats[seat] = { email, fileId };
-        const u = (st.users[email] ||= { name: email, role: "annotator", status: "active", joined: new Date().toISOString() });
-        if (u.status === "pending") u.status = "active"; // as when files are assigned
-      });
+      if (b.link) {
+        const id = folderIdFrom(b.link) || fail(400, "bad_link", "That does not look like a Google Drive folder link");
+        const f: Entry = await c.d.meta(id).catch(() => fail(404, "not_found", "Folder not found in your Drive"));
+        if (f.mimeType !== FOLDER) fail(400, "not_folder", `"${f.name}" is a file, not a folder`);
+        const dir = (await c.d.findByName("annotation", f.id)).find((e) => e.mimeType === FOLDER);
+        const files = (dir ? await c.d.children([dir.id], f.driveId) : []).filter((e) => /\.json$/i.test(e.name) && !isPrivate(e.name))
+          .map((e) => ({ id: e.name.slice(0, -5), fileId: e.id })).sort((x, y) => (x.id < y.id ? -1 : 1));
+        if (!files.length) fail(400, "no_files", `No transcripts in "${f.name}/annotation"`);
+        if (files.length > 12) fail(400, "too_many", `"${f.name}" has ${files.length} transcripts. This tab is for a few files that every doctor tags.`);
+        await tagLines(c.d, files);
+        const state = await updateState(c.d, env, (st) => { st.doctags = { id: f.id, name: f.name, files, seats: {} }; });
+        // usually the same three doctors as in harm marking
+        for (const [seat, x] of Object.entries(state.harm?.seats || {})) await setSeat({ ...c, state }, "doctags", seat, x.email);
+        return json({ ok: true });
+      }
+      if (!c.state.doctags) fail(400, "no_folder", "Link the folder first");
+      await setSeat(c, "doctags", b.seat || "", b.email || "");
       return json({ ok: true });
     }
 
@@ -506,7 +557,44 @@ async function adminOnly(req: Request, env: Env) {
   return s!;
 }
 
-const seatOf = (c: Ctx) => SEATS.find((s) => c.state.harm?.seats[s]?.email === c.me) || "";
+type Seated = "harm" | "doctags";
+const seatOf = (c: Ctx, job: Seated) => SEATS.find((s) => c.state[job]?.seats[s]?.email === c.me) || "";
+
+/** Give a doctor's seat to someone (or to nobody). Their work has its own file; whoever had this seat before gets theirs back. */
+async function setSeat(c: Ctx, job: Seated, seat: string, who: string) {
+  const email = who.trim().toLowerCase(), at = c.state[job]!;
+  if (!SEATS.includes(seat)) fail(400, "bad_seat", "Choose doctor A, B or C");
+  if (email && !EMAIL_RE.test(email)) fail(400, "bad_email", "Choose a person");
+  if (email && SEATS.some((s) => s !== seat && at.seats[s]?.email === email)) fail(400, "taken", "One person can only be one doctor: their answers are compared with the others’");
+  let fileId = "";
+  if (email) {
+    const name = `${job === "harm" ? "grades" : "tags"}_${seat}__${annotatorTag(email)}.json`;
+    const blank = job === "harm" ? { schema: HARM_SCHEMA, seat, doctor: email, grades: {}, updated: "" } : { schema: DOCTAGS_SCHEMA, seat, doctor: email, marks: {}, done: {}, updated: "" };
+    fileId = (await c.d.findByName(name, at.id))[0]?.id || (await c.d.createJson(at.id, name, JSON.stringify(blank), { app: `aimscribe-${job}` })).id;
+  }
+  await updateState(c.d, c.env, (st) => {
+    const now = st[job];
+    if (!now) return;
+    if (!email) { delete now.seats[seat]; return; }
+    now.seats[seat] = { email, fileId };
+    const u = (st.users[email] ||= { name: email, role: "annotator", status: "active", joined: new Date().toISOString() });
+    if (u.status === "pending") u.status = "active"; // as when files are assigned
+  });
+}
+
+type Line = { who: string; words: string[] };
+const tagText = new Map<string, Line[]>(); // the transcripts to tag never change once chosen
+async function tagLines(d: Drive, files: { id: string; fileId: string }[]) {
+  await Promise.all(files.filter((f) => !tagText.has(f.fileId)).map(async (f) => {
+    const text = await d.text(f.fileId);
+    try { tagText.set(f.fileId, linesOf(JSON.parse(text))); } catch { fail(400, "bad_transcript", `${f.id}.json is not a transcript`); }
+  }));
+  return Object.fromEntries(files.map((f) => [f.id, tagText.get(f.fileId)!])) as Record<string, Line[]>;
+}
+/** Read before every save: an unreadable file stops the save instead of being replaced. */
+async function doctorTags(d: Drive, id: string) {
+  return JSON.parse(await d.text(id)) as { marks: Record<string, any[]>; done: Record<string, boolean>; updated: string };
+}
 
 let harmDoc: { id: string; doc: any } | null = null; // the errors never change once drawn
 async function harmItems(d: Drive, id: string) {

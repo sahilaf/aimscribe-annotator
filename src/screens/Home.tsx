@@ -14,7 +14,9 @@ import { useSession, loadProject, selectSet, signOut, setTask } from "@/state/se
 import { openItem, pendingLocal } from "@/state/editor";
 import { confirm } from "@/state/dialogs";
 import { loadHarm, useHarm } from "@/state/harm";
+import { loadDocTags, useDocTags } from "@/state/doctags";
 import { HarmCard } from "./Harm";
+import { DocTagsCard } from "./DocTags";
 import { itemStatus } from "@/lib/project.js";
 import { fmtAgo, fmtHours, fmtMB } from "@/lib/util.js";
 import { myWorkload, timeLeft } from "@/lib/workload.js";
@@ -52,7 +54,9 @@ export function Home() {
   const { project, setId, listing, listError, store, tasks } = useSession();
   const set = project?.sets.find((s) => s.id === setId) || project?.sets[0];
   const harm = useHarm((s) => !!s.work && !s.work.preview);
-  useEffect(() => { loadHarm(); }, [store]);
+  const tagging = useDocTags((s) => !!s.work && !s.work.preview);
+  const loadDoctorWork = () => { loadHarm(); loadDocTags(); };
+  useEffect(loadDoctorWork, [store]);
   return (
     <div className="min-h-full">
       <header className="sticky top-0 z-20 border-b bg-background/80 backdrop-blur-md">
@@ -64,12 +68,13 @@ export function Home() {
           </div>
           <div className="flex-1" />
           <Button variant="ghost" size="sm" onClick={() => openGuide()} className="rounded-full"><BookOpen /> Guide</Button>
-          <UserMenu onRefresh={() => { loadProject(); loadHarm(); }} />
+          <UserMenu onRefresh={() => { loadProject(); loadDoctorWork(); }} />
         </div>
       </header>
 
       <main className="mx-auto max-w-5xl px-4 pb-16 sm:px-6">
         <HarmCard />
+        <DocTagsCard />
         {listing && !project ? (
           <ListSkeleton text={listing} />
         ) : listError ? (
@@ -84,12 +89,12 @@ export function Home() {
             <MyWork />
             <SetView set={set} />
           </>
-        ) : project && !harm ? (
+        ) : project && !harm && !tagging ? (
           <div className="mx-auto mt-20 max-w-md rounded-[28px] border bg-card p-8 text-center shadow-soft">
             <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-secondary"><Inbox className="size-5" /></div>
             <h1 className="mt-5 text-xl font-semibold tracking-tight">No files assigned yet</h1>
             <p className="mt-2 text-[15px] text-muted-foreground">When the project lead assigns you recordings, they appear here.</p>
-            <Button variant="outline" className="mt-6" onClick={() => { loadProject(); loadHarm(); }}><RefreshCw /> Check again</Button>
+            <Button variant="outline" className="mt-6" onClick={() => { loadProject(); loadDoctorWork(); }}><RefreshCw /> Check again</Button>
           </div>
         ) : null}
       </main>

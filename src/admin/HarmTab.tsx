@@ -3,12 +3,12 @@ import { Eye, FolderOpen, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MonoLabel } from "@/components/bits";
 import { api } from "@/state/session";
 import { previewHarm } from "@/state/harm";
-import { confirm, prompt } from "@/state/dialogs";
+import { confirm } from "@/state/dialogs";
 import { fmtAgo } from "@/lib/util.js";
+import { SeatSelect } from "./SeatSelect";
 import type { HarmStatus, Overview } from "@/lib/api";
 
 /** Admin: link the drawn errors, choose the three doctors, follow their progress. Grades stay hidden until they finish. */
@@ -24,13 +24,6 @@ export function HarmTab({ ov }: { ov: Overview }) {
     try { await api!.setHarm(req); setLink(""); await load(); } catch (e) { toast.error((e as Error).message); }
     setBusy(false);
   };
-  const choose = async (seat: string, v: string) => {
-    if (v === "__none__") return change({ seat, email: "" });
-    if (v !== "__new__") return change({ seat, email: v });
-    const email = await prompt("Add a doctor", "Their Google email. They can sign in straight away.", "", { ok: "Add" });
-    if (email) change({ seat, email });
-  };
-
   if (st === undefined) return <p className="text-sm text-muted-foreground">Loading…</p>;
   return (
     <div className="grid gap-5">
@@ -55,15 +48,7 @@ export function HarmTab({ ov }: { ov: Overview }) {
             {st.seats.map((s, i) => (
               <div key={s.seat} className={`flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4 ${i ? "border-t" : ""}`}>
                 <span className="w-20 font-semibold tracking-tight">Doctor {s.seat}</span>
-                <Select value={s.email || "__none__"} onValueChange={(v) => choose(s.seat, v)} disabled={busy}>
-                  <SelectTrigger className="h-10 w-full rounded-full sm:w-64" aria-label={`Doctor ${s.seat}`}><SelectValue /></SelectTrigger>
-                  <SelectContent className="rounded-xl">
-                    <SelectItem value="__none__">Choose a person</SelectItem>
-                    {ov.users.filter((u) => u.status !== "blocked" && u.role !== "admin").map((u) => <SelectItem key={u.email} value={u.email}>{u.name}</SelectItem>)}
-                    {s.email && !ov.users.some((u) => u.email === s.email && u.status !== "blocked" && u.role !== "admin") && <SelectItem value={s.email}>{s.email}</SelectItem>}
-                    <SelectItem value="__new__">Add by email…</SelectItem>
-                  </SelectContent>
-                </Select>
+                <SeatSelect ov={ov} seat={s.seat} email={s.email} disabled={busy} onChange={(email) => change({ seat: s.seat, email })} />
                 <div className="min-w-40 flex-1">
                   <div className="h-1.5 overflow-hidden rounded-full bg-secondary"><div className="h-full bg-primary" style={{ width: `${s.total ? (100 * s.graded) / s.total : 0}%` }} /></div>
                   <p className="mt-1.5 font-mono text-[11px] text-muted-foreground">{s.graded}/{s.total} graded{s.updated ? ` · ${fmtAgo(s.updated)}` : ""}</p>

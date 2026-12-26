@@ -68,6 +68,12 @@ function seed() {
     const [about, said, heard] = bad[i % bad.length];
     return { no: i + 1, seats: ["AB", "BC", "AC"][i % 3], about, said, heard, around: `ডাক্তার: কী সমস্যা?\nরোগী: ${said.split("\n")[0].replace(/[【】]/g, "")}\nডাক্তার: আচ্ছা।` };
   }) }) });
+  // doctor tags: link it in the Doctor tags tab with its id, demo-doctor-tags
+  add("demo-doctor-tags", "doctor_tags", "root", {}, FOLDER);
+  add("demo-doctor-tags-ann", "annotation", "demo-doctor-tags", {}, FOLDER);
+  const lines = ["কী সমস্যা?", "<নাম>করিম</নাম> মাথা ব্যথা আর বমি হয়, জ্বর নাই", "ডায়াবেটিস আছে?", "না", "নাপা একটা করে দিনে দুইবার খাবেন তিন দিন", "", "একটা সিবিসি করাবেন"];
+  for (const base of ["G01", "G02"]) add(`demo-doctor-tags-${base}`, `${base}.json`, "demo-doctor-tags-ann", { text: JSON.stringify({ speakers: { S1: { role: "ডাক্তার" }, S2: { role: "রোগী" } },
+    segments: Array.from({ length: 28 }, (_, i) => ({ start: i * 4, end: i * 4 + 3, speaker: i % 2 ? "S2" : "S1", text: lines[i % 7] })) }) });
   // diarization_set, as on the real Drive: shortcuts to every recording above, copies of their drafts,
   // and its own diarization/ output folder (created on first save)
   const ds = "demo-diarization_set";

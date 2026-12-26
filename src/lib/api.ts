@@ -150,6 +150,10 @@ export class ApiStore implements Store {
   tags(change: { setId: string; link?: string; remove?: boolean }) { return this.send<{ files: number }>("/api/admin/tags", change); }
   harm(seat = "") { return this.get<HarmWork | null>(`/api/harm${seat ? `?seat=${seat}` : ""}`); }
   saveHarm(changes: Record<string, Grade>) { return this.send<{ graded: number }>("/api/harm", { changes }, "PUT"); }
+  doctags(seat = "") { return this.get<DocTags | null>(`/api/doctags${seat ? `?seat=${seat}` : ""}`); }
+  saveDoctags(changes: Record<string, unknown>) { return this.send("/api/doctags", { changes }, "PUT"); }
+  doctagsStatus() { return this.get<DocTagsStatus | null>("/api/admin/doctags"); }
+  setDoctags(change: { link?: string; remove?: boolean; seat?: string; email?: string }) { return this.send("/api/admin/doctags", change); }
   harmStatus() { return this.get<HarmStatus | null>("/api/admin/harm"); }
   setHarm(change: { link?: string; remove?: boolean; seat?: string; email?: string }) { return this.send("/api/admin/harm", change); }
   mail() { return this.get<MailData>("/api/admin/mail"); }
@@ -163,6 +167,16 @@ export interface Grade { g: string; note: string; at: string }
 export interface HarmWork {
   seat: string; preview: boolean; grades: Record<string, Grade>;
   items: { no: number; about: string; said: string; heard: string; around: string }[];
+}
+/** One doctor's tagging (src/lib/doctags.js). */
+export interface TagSpan { k: string; a: number; b: number }
+export interface DocTags {
+  seat: string; preview: boolean; marks: Record<string, TagSpan[]>; done: Record<string, boolean>;
+  files: { id: string; lines: { who: string; words: string[] }[] }[];
+}
+export interface DocTagsStatus {
+  name: string; files: { id: string; lines: number }[];
+  seats: { seat: string; email: string; updated: string; files: { id: string; tags: number; done: boolean }[] }[];
 }
 export interface HarmStatus { name: string; errors: number; seats: { seat: string; email: string; total: number; graded: number; updated: string }[] }
 

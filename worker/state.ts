@@ -13,6 +13,8 @@ export interface User { name: string; picture?: string; role: Role; status: Stat
 export interface Assignment { email: string; kind: "annotate" | "review" | "diarize" | "diar_review"; at: string; by: string }
 // task: the one task a folder is for (e.g. diarization_set: Diarization only); none = both tasks
 export interface Root { id: string; name: string; driveId?: string | null; task?: "transcript" | "diarization" | null }
+/** A doctor's place (A, B, C) in harm marking or doctor tags, and the Drive file with their work. */
+export type Seats = Record<string, { email: string; fileId: string }>;
 export interface State {
   version: 1;
   updated: string;
@@ -22,7 +24,9 @@ export interface State {
   /** Set folder id -> the Drive folder with its suggested-tag files (admin's Tags tab). */
   tags?: Record<string, { id: string; name: string; driveId?: string | null }>;
   /** Harm marking: the Drive folder with harm_items.json, and who holds each seat (A, B, C) with their grades file. */
-  harm?: { id: string; name: string; itemsId: string; seats: Record<string, { email: string; fileId: string }> };
+  harm?: { id: string; name: string; itemsId: string; seats: Seats };
+  /** Doctor tags: the Drive folder with the plain transcripts (annotation/), the files in it, and who holds each seat. */
+  doctags?: { id: string; name: string; files: { id: string; fileId: string }[]; seats: Seats };
 }
 
 const STATE_NAME = "aimscribe-annotator-state.json";
