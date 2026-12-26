@@ -15,7 +15,7 @@ declare global {
 
 export const CLIENT_ID: string = window.AIMSCRIBE_CONFIG?.clientId || import.meta.env.VITE_GOOGLE_CLIENT_ID || "";
 
-export type Screen = "loading" | "signin" | "waiting" | "home" | "admin" | "editor";
+export type Screen = "loading" | "signin" | "waiting" | "home" | "admin" | "editor" | "harm";
 
 interface SessionState {
   screen: Screen;

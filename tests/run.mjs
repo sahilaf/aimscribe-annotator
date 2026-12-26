@@ -6,6 +6,7 @@ import { parseWav, wavPeaks, synthWav, wavClip } from "../src/lib/audio.js";
 import { toBangla, isPhoneticChar } from "../src/lib/phonetic.js";
 import { defaultMail, buildReport, reportFromOverview, recipientsOf, renderMail, isDue, nextAt, fmtWhen, toLocalInput, fromLocalInput, checkJob } from "../src/lib/mail.js";
 import { naturalCompare } from "../src/lib/util.js";
+import { itemsFor, mergeGrades, countGraded, splitMarks } from "../src/lib/harm.js";
 import { workloadByPerson, myWorkload, shareDone, timeLeft } from "../src/lib/workload.js";
 
 let n = 0;
@@ -420,6 +421,18 @@ test("natural sort: same order as Intl numeric, and fast", () => {
   const many = Array.from({ length: 3000 }, (_, i) => `T${(i * 7919) % 3000}`);
   const t = performance.now(); many.sort(naturalCompare);
   assert.ok(performance.now() - t < 20, `sorting 3000 names took ${(performance.now() - t).toFixed(1)} ms`);
+});
+
+test("harm marking: own errors only, valid grades only", () => {
+  const doc = { items: [{ no: 1, seats: "AB", said: "x" }, { no: 2, seats: "BC", said: "y" }] };
+  assert.deepEqual(itemsFor(doc, "A"), [{ no: 1, said: "x" }]);
+  const own = new Set([1]);
+  const g = mergeGrades({}, { 1: { g: "3", note: "n", at: "t" } }, own);
+  assert.equal(countGraded(g), 1);
+  assert.throws(() => mergeGrades(g, { 2: { g: "1" } }, own));
+  assert.throws(() => mergeGrades(g, { 1: { g: "9" } }, own));
+  assert.deepEqual(mergeGrades(g, { 1: { g: "", note: "" } }, own), {});
+  assert.deepEqual(splitMarks("ক 【খ】 গ"), [["ক ", false], ["খ", true], [" গ", false]]);
 });
 
 console.log(`\n${n} tests passed`);

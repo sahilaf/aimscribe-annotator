@@ -11,6 +11,7 @@ import { Home } from "@/screens/Home";
 import { Dashboard } from "@/screens/Dashboard";
 import { Editor } from "@/screens/Editor";
 import { DiarEditor } from "@/screens/DiarEditor";
+import { Harm } from "@/screens/Harm";
 import { useEditor } from "@/state/editor";
 import { useSession } from "@/state/session";
 import { useDesktop } from "@/hooks/use-media";
@@ -26,6 +27,7 @@ export default function App() {
       {screen === "waiting" && <Waiting />}
       {screen === "home" && <Home />}
       {screen === "admin" && <Dashboard />}
+      {screen === "harm" && <Harm />}
       {screen === "editor" && (diar ? <DiarEditor /> : <Editor />)}
       <OpenFileDialog />
       <GuidePage />

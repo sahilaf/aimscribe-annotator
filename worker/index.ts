@@ -7,7 +7,8 @@
 // Annotators never see another annotator's work on the same file unless they are its reviewer
 // (keeps double annotation blind). The two tasks are separate: each has its own output folder
 // (corrected/, diarization/) and its own assignments. Files with suggested clinical tags are a third
-// kind: admins only, in a folder of their own that the Tags tab links to a set.
+// kind: admins only, in a folder of their own that the Tags tab links to a set. Harm marking has its own
+// rule: a doctor gets only the errors of the seat they hold and their own grades.
 import type { Env } from "./env";
 import { GoogleDrive, DriveError, type Drive, type Entry } from "./drive";
 import { FakeDrive } from "./fake-drive";
@@ -15,6 +16,7 @@ import { readSession, makeCookie, clearCookie, verifyGoogleToken, sign, verifySi
 import { loadState, updateState, getIndex, invalidateIndex, type State, type Role, type Status, type Indexed, type Assignment } from "./state";
 import { annotatorTag, attachTags, OUTPUT_DIR, DIAR_DIR, APP_ID, taskOfDir } from "../src/lib/project.js";
 import { docProperties, SCHEMA } from "../src/lib/formats.js";
+import { HARM_FILE, HARM_SCHEMA, SEATS, itemsFor, mergeGrades, countGraded } from "../src/lib/harm.js";
 import { folderIdFrom } from "../src/lib/util.js";
 import { GMAIL_SCOPE, mailStatus, sendJob, addLog, runDue } from "./mail";
 import { mailConfig, checkJob, EMAIL_RE } from "../src/lib/mail.js";
@@ -259,6 +261,32 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ id: saved.id, modifiedTime: saved.modifiedTime });
   }
 
+  // ---------------------------------------------------------------- harm marking
+  if (p === "/api/harm" && m === "GET") {
+    const c = await context(req, env);
+    const look = url.searchParams.get("seat") || "";
+    if (look && !c.isAdmin) fail(403, "forbidden", "Admins only");
+    const harm = c.state.harm;
+    const seat = look || seatOf(c);
+    if (!harm || !seat) return json(null);
+    const items = itemsFor(await harmItems(c.d, harm.itemsId), seat);
+    if (look) return json({ seat, items, grades: {}, preview: true });
+    return json({ seat, items, grades: (await harmGrades(c.d, harm.seats[seat].fileId)).grades, preview: false });
+  }
+  if (p === "/api/harm" && m === "PUT") {
+    const c = await context(req, env);
+    const harm = c.state.harm, seat = seatOf(c);
+    if (!harm || !seat) return fail(403, "forbidden", "No harm marking is assigned to you");
+    const b = await body<{ changes: Record<string, { g: string; note?: string; at?: string }> }>(req, 2e5);
+    const allowed = new Set<number>(itemsFor(await harmItems(c.d, harm.itemsId), seat).map((it: any) => it.no));
+    const { fileId } = harm.seats[seat];
+    const doc = await harmGrades(c.d, fileId);
+    try { doc.grades = mergeGrades(doc.grades, b.changes, allowed); } catch (e) { fail(400, "bad_grade", (e as Error).message); }
+    doc.updated = new Date().toISOString();
+    await c.d.updateJson(fileId, JSON.stringify(doc, null, 1), { app: "aimscribe-harm" });
+    return json({ graded: countGraded(doc.grades) });
+  }
+
   // ---------------------------------------------------------------- admin
   if (p.startsWith("/api/admin/")) {
     const c = await context(req, env);
@@ -369,6 +397,54 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       return json({ files });
     }
 
+    // ------------------------------------------------------------ harm marking: the folder, and who grades
+    if (p === "/api/admin/harm" && m === "GET") {
+      const harm = c.state.harm;
+      if (!harm) return json(null);
+      const doc = await harmItems(c.d, harm.itemsId);
+      const seats = await Promise.all(SEATS.map(async (seat) => {
+        const s = harm.seats[seat];
+        const g = s ? await harmGrades(c.d, s.fileId) : null;
+        return { seat, email: s?.email || "", total: itemsFor(doc, seat).length, graded: g ? countGraded(g.grades) : 0, updated: g?.updated || "" };
+      }));
+      return json({ name: harm.name, errors: doc.items.length, seats });
+    }
+    if (p === "/api/admin/harm" && m === "POST") {
+      const b = await body<{ link?: string; remove?: boolean; seat?: string; email?: string }>(req, 1e4);
+      if (b.remove) {
+        await updateState(c.d, env, (st) => { delete st.harm; });
+        return json({ ok: true });
+      }
+      if (b.link) {
+        const id = folderIdFrom(b.link) || fail(400, "bad_link", "That does not look like a Google Drive folder link");
+        const f: Entry = await c.d.meta(id).catch(() => fail(404, "not_found", "Folder not found in your Drive"));
+        if (f.mimeType !== FOLDER) fail(400, "not_folder", `"${f.name}" is a file, not a folder`);
+        const hit = (await c.d.findByName(HARM_FILE, f.id))[0] || fail(400, "no_harm_file", `No ${HARM_FILE} in "${f.name}"`);
+        await harmItems(c.d, hit.id);
+        await updateState(c.d, env, (st) => { st.harm = { id: f.id, name: f.name, itemsId: hit.id, seats: {} }; });
+        return json({ ok: true });
+      }
+      const seat = b.seat || "", email = (b.email || "").trim().toLowerCase();
+      const harm = c.state.harm || fail(400, "no_folder", "Link the folder first");
+      if (!SEATS.includes(seat)) fail(400, "bad_seat", "Choose doctor A, B or C");
+      if (email && !EMAIL_RE.test(email)) fail(400, "bad_email", "Choose a person");
+      if (email && SEATS.some((s) => s !== seat && harm.seats[s]?.email === email)) fail(400, "taken", "One person can only be one doctor: two different doctors must grade each error");
+      let fileId = "";
+      if (email) { // someone who had this seat before gets their grades back
+        const name = `grades_${seat}__${annotatorTag(email)}.json`;
+        fileId = (await c.d.findByName(name, harm.id))[0]?.id ||
+          (await c.d.createJson(harm.id, name, JSON.stringify({ schema: HARM_SCHEMA, seat, doctor: email, grades: {}, updated: "" }), { app: "aimscribe-harm" })).id;
+      }
+      await updateState(c.d, env, (st) => {
+        if (!st.harm) return;
+        if (!email) { delete st.harm.seats[seat]; return; }
+        st.harm.seats[seat] = { email, fileId };
+        const u = (st.users[email] ||= { name: email, role: "annotator", status: "active", joined: new Date().toISOString() });
+        if (u.status === "pending") u.status = "active"; // as when files are assigned
+      });
+      return json({ ok: true });
+    }
+
     if (p === "/api/admin/users" && m === "POST") {
       const b = await body<{ email: string; name?: string; role?: Role; status?: Status; remove?: boolean }>(req, 1e4);
       const email = (b.email || "").trim().toLowerCase();
@@ -428,6 +504,22 @@ async function adminOnly(req: Request, env: Env) {
   if (!s) fail(401, "signed_out", "Sign in first");
   if (!adminEmails(env).includes(s!.email)) fail(403, "forbidden", "Only an admin listed in ADMIN_EMAILS can connect Drive");
   return s!;
+}
+
+const seatOf = (c: Ctx) => SEATS.find((s) => c.state.harm?.seats[s]?.email === c.me) || "";
+
+let harmDoc: { id: string; doc: any } | null = null; // the errors never change once drawn
+async function harmItems(d: Drive, id: string) {
+  if (harmDoc?.id === id) return harmDoc.doc;
+  let doc: any = null;
+  try { doc = JSON.parse(await d.text(id)); } catch (e) { if (e instanceof DriveError) throw e; }
+  if (doc?.schema !== HARM_SCHEMA || !Array.isArray(doc.items)) fail(400, "bad_harm_file", `${HARM_FILE} is not a harm marking file`);
+  harmDoc = { id, doc };
+  return doc;
+}
+/** Read before every save: an unreadable file stops the save instead of being replaced. */
+async function harmGrades(d: Drive, id: string) {
+  return JSON.parse(await d.text(id)) as { grades: Record<string, { g: string; note: string; at: string }>; updated: string };
 }
 
 /** Which item a file belongs to, and whether this person may open it. */

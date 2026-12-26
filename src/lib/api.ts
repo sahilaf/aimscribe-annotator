@@ -148,12 +148,24 @@ export class ApiStore implements Store {
   person(change: { email: string; name?: string; role?: string; status?: string; remove?: boolean }) { return this.send("/api/admin/users", change); }
   assign(change: { keys: string[]; email: string; kind: "annotate" | "review" | "diarize" | "diar_review"; action: "add" | "remove" }) { return this.send("/api/admin/assign", change); }
   tags(change: { setId: string; link?: string; remove?: boolean }) { return this.send<{ files: number }>("/api/admin/tags", change); }
+  harm(seat = "") { return this.get<HarmWork | null>(`/api/harm${seat ? `?seat=${seat}` : ""}`); }
+  saveHarm(changes: Record<string, Grade>) { return this.send<{ graded: number }>("/api/harm", { changes }, "PUT"); }
+  harmStatus() { return this.get<HarmStatus | null>("/api/admin/harm"); }
+  setHarm(change: { link?: string; remove?: boolean; seat?: string; email?: string }) { return this.send("/api/admin/harm", change); }
   mail() { return this.get<MailData>("/api/admin/mail"); }
   saveMail(change: { supervisors?: string[]; jobs?: MailJob[]; scope?: MailScope }) { return this.send("/api/admin/mail", change); }
   sendMail(req: { job: string; test?: boolean; only?: string }) { return this.send<{ sent: number; failed: number; error: string }>("/api/admin/mail/send", req, "POST", false); }
 }
 
 export interface Person { email: string; name: string; picture?: string; role: "annotator" | "reviewer" | "admin"; status: "pending" | "active" | "blocked"; joined: string; owner?: boolean }
+export interface Grade { g: string; note: string; at: string }
+/** One doctor's harm marking (src/lib/harm.js). */
+export interface HarmWork {
+  seat: string; preview: boolean; grades: Record<string, Grade>;
+  items: { no: number; about: string; said: string; heard: string; around: string }[];
+}
+export interface HarmStatus { name: string; errors: number; seats: { seat: string; email: string; total: number; graded: number; updated: string }[] }
+
 export interface Overview {
   folders: Root[];
   users: Person[];

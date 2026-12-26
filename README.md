@@ -81,6 +81,12 @@ Node.
    `before_review/` in the same folder. **Accept tags** marks a file reviewed, and
    `clinical_score.py --refs <that folder>` then reads it.
 
+5. **Harm** (admins only): doctors grade how harmful recogniser errors are. Paste the link of the Drive folder with
+   `harm_items.json` (made by `scripts/annotation/doctor_session.py` in the main repository), then choose doctors A, B
+   and C. Each sees only their own errors, what was said beside what the computer wrote, and grades them 0 to 3, X (not a
+   mistake) or ? (can't tell). Two doctors grade each error without seeing each other's grades. Grades are saved in the
+   same folder as `grades_A__<name>.json`.
+
 ## Who can see what
 
 Checked by the Worker on every request, not just hidden in the page:

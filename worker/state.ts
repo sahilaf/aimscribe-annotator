@@ -21,6 +21,8 @@ export interface State {
   assignments: Record<string, Assignment[]>; // item key "<setFolderId>/<ID>" -> who works on it
   /** Set folder id -> the Drive folder with its suggested-tag files (admin's Tags tab). */
   tags?: Record<string, { id: string; name: string; driveId?: string | null }>;
+  /** Harm marking: the Drive folder with harm_items.json, and who holds each seat (A, B, C) with their grades file. */
+  harm?: { id: string; name: string; itemsId: string; seats: Record<string, { email: string; fileId: string }> };
 }
 
 const STATE_NAME = "aimscribe-annotator-state.json";

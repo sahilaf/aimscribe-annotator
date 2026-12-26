@@ -60,6 +60,14 @@ function seed() {
       speakers: p.speakers, user: { email: "", name: "Word-list tags (not checked)" } } as any);
     add(`demo-word-tags-${base}`, `${base}__word-tags.json`, "demo-word-tags", { text: JSON.stringify(doc) });
   }
+  // harm marking: link it in the Harm tab with its id, demo-harm-marking
+  add("demo-harm-marking", "harm_marking", "root", {}, FOLDER);
+  const bad = [["Yes / no", "জ্বর আছে, কাশি 【নাই】", "জ্বর আছে, কাশি\n(the marked words are missing here)"], ["Dose", "সকালে 【এক】 চামচ খাবেন", "সকালে 【দেড়】 চামচ খাবেন"],
+    ["Medicine", "【নাপা】 খাবেন রাতে", "【না পা】 খাবেন রাতে"], ["Added speech", "ঠিক আছে আসেন\n(nobody said the marked words)", "ঠিক আছে 【ওষুধ বন্ধ করেন】 আসেন"], ["Missed speech", "【তিন দিন ধরে বমি হচ্ছে】", "(nothing written)"]];
+  add("demo-harm-items", "harm_items.json", "demo-harm-marking", { text: JSON.stringify({ schema: "aimscribe-harm/1", items: Array.from({ length: 12 }, (_, i) => {
+    const [about, said, heard] = bad[i % bad.length];
+    return { no: i + 1, seats: ["AB", "BC", "AC"][i % 3], about, said, heard, around: `ডাক্তার: কী সমস্যা?\nরোগী: ${said.split("\n")[0].replace(/[【】]/g, "")}\nডাক্তার: আচ্ছা।` };
+  }) }) });
   // diarization_set, as on the real Drive: shortcuts to every recording above, copies of their drafts,
   // and its own diarization/ output folder (created on first save)
   const ds = "demo-diarization_set";
